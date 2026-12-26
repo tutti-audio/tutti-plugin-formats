@@ -13,7 +13,16 @@ use crate::value::{
 };
 use tutti_units::Seconds;
 
-/// What a host content request is about.
+/// What the plug-in is asking the host about.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{AudioSourceId, HostContentSubject};
+///
+/// let take = HostContentSubject::AudioSource(AudioSourceId::new(1));
+/// assert!(matches!(take, HostContentSubject::AudioSource(_)));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -24,8 +33,20 @@ pub enum HostContentSubject {
     AudioSource(AudioSourceId),
 }
 
-/// A request for the events of a subject: all of them, or those that intersect a range (in the song's time
-/// for a musical context, in the source's for an audio source).
+/// A request for events of a subject: all of them, or those that touch a range.
+///
+/// The range is in the song's time for a musical context and in the recording's for an audio
+/// source.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{HostContentRequest, MusicalContextId};
+///
+/// let whole_song =
+///     HostContentRequest::MusicalContext { id: MusicalContextId::new(1), range: None };
+/// assert!(matches!(whole_song, HostContentRequest::MusicalContext { range: None, .. }));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -46,7 +67,20 @@ pub enum HostContentRequest {
     },
 }
 
-/// One event of a host content reader.
+/// One piece of musical information the host gives the plug-in. See [`ContentAccess`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::tutti_units::{Beat, Seconds};
+/// use tutti_ara::{HostContentEvent, Note, TempoEntry};
+///
+/// let events = [
+///     HostContentEvent::Tempo(TempoEntry::new(Seconds::new(0.0), Beat::new(0.0))),
+///     HostContentEvent::Note(Note::new(Seconds::new(0.0), Seconds::new(1.0))),
+/// ];
+/// assert!(events.iter().all(HostContentEvent::is_valid));
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -66,7 +100,17 @@ pub enum HostContentEvent {
 }
 
 impl HostContentEvent {
-    /// The content type the event belongs to.
+    /// Returns the kind of information the event is.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::{Beat, Seconds};
+    /// use tutti_ara::{ContentTypeId, HostContentEvent, TempoEntry};
+    ///
+    /// let event = HostContentEvent::Tempo(TempoEntry::new(Seconds::new(0.0), Beat::new(0.0)));
+    /// assert_eq!(event.content_type(), ContentTypeId::TempoEntries);
+    /// ```
     #[must_use]
     pub fn content_type(&self) -> ContentTypeId {
         match self {
@@ -91,10 +135,25 @@ impl HostContentEvent {
         }
     }
 
-    /// Whether the plug-in may be given this event.
-    /// Whether the binding takes the event: times finite, frequencies finite and above zero, names without a
-    /// NUL, chord intervals the header lists. One it does not take is refused and counted when the plug-in asks
-    /// for it.
+    /// Returns whether the plug-in may be given this event.
+    ///
+    /// An event is valid if its times are finite, its frequencies finite and above zero, its names
+    /// have no NUL, and its chord intervals are bytes the header lists. An invalid event is refused
+    /// when the plug-in asks for it, and counted in
+    /// [`Counts::bad_content`](crate::Counts::bad_content).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::{Beat, Seconds};
+    /// use tutti_ara::{HostContentEvent, TempoEntry};
+    ///
+    /// let start = TempoEntry::new(Seconds::new(0.0), Beat::new(0.0));
+    /// assert!(HostContentEvent::Tempo(start).is_valid());
+    ///
+    /// let lost = TempoEntry::new(Seconds::new(f64::NAN), Beat::new(0.0));
+    /// assert!(!HostContentEvent::Tempo(lost).is_valid());
+    /// ```
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let finite = |values: &[f64]| values.iter().all(|v| v.is_finite());
@@ -130,17 +189,37 @@ impl HostContentEvent {
     }
 }
 
-/// The events of one host content reader. Called from the model thread only.
+/// The events of one reader that the plug-in opened on the host's information.
+///
+/// It is used from the main thread only. A `Vec` of events is one already:
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::tutti_units::{Beat, Seconds};
+/// use tutti_ara::{HostContentEvent, HostContentSource, TempoEntry};
+///
+/// let entry = |time, quarter| {
+///     HostContentEvent::Tempo(TempoEntry::new(Seconds::new(time), Beat::new(quarter)))
+/// };
+/// // 120 beats a minute.
+/// let mut source = vec![entry(0.0, 0.0), entry(1.0, 2.0)];
+/// assert_eq!(HostContentSource::len(&source), 2);
+/// assert_eq!(source.event(1), Some(entry(1.0, 2.0)));
+/// assert_eq!(source.event(2), None);
+/// ```
 pub trait HostContentSource: Send {
-    /// How many events there are.
+    /// Returns how many events there are.
     fn len(&self) -> usize;
 
-    /// Whether there are none.
+    /// Returns whether there are none.
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The event at `index`, below [`len`](Self::len).
+    /// Returns the event at `index`, which is below [`len`](Self::len).
+    ///
+    /// See [`HostContentSource`] for an example.
     fn event(&mut self, index: usize) -> Option<HostContentEvent>;
 }
 
@@ -163,17 +242,89 @@ impl HostContentSource for Vec<HostContentEvent> {
     }
 }
 
-/// The content the host gives the plug-in. Called from the model thread, inside a plug-in call.
+/// What the host knows about the song, for the plug-in to read: tempo, bars, keys, chords, and a
+/// recording's known tempo or key.
+///
+/// A pitch editor needs the tempo map to draw its notes against bars. Offer your implementation
+/// with
+/// [`HostServicesBuilder::with_content_access`](crate::HostServicesBuilder::with_content_access).
+/// Without it the plug-in sees a null interface, which it "must check".
+///
+/// # Examples
+///
+/// A song at 120 beats a minute:
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::tutti_units::Beat;
+/// use tutti_ara::*;
+///
+/// struct SongInfo;
+///
+/// impl ContentAccess for SongInfo {
+///     fn grade(&mut self, _: HostContentSubject, content: ContentTypeId) -> Option<ContentGrade> {
+///         (content == ContentTypeId::TempoEntries).then_some(ContentGrade::Adjusted)
+///     }
+///
+///     fn reader(
+///         &mut self,
+///         _: HostContentRequest,
+///         content: ContentTypeId,
+///     ) -> Option<Box<dyn HostContentSource>> {
+///         let entry = |time, quarter| {
+///             HostContentEvent::Tempo(TempoEntry::new(Seconds::new(time), Beat::new(quarter)))
+///         };
+///         // A tempo map has at least two points, the first at quarter note 0.
+///         (content == ContentTypeId::TempoEntries).then(|| {
+///             Box::new(vec![entry(0.0, 0.0), entry(1.0, 2.0)]) as Box<dyn HostContentSource>
+///         })
+///     }
+/// }
+///
+/// let services = HostServices::builder(NoAudio).with_content_access(SongInfo).build();
+/// let grade = services.with_content(|content| {
+///     content.grade(HostContentSubject::MusicalContext(SONG), ContentTypeId::TempoEntries)
+/// });
+/// assert_eq!(grade, Some(Some(ContentGrade::Adjusted)));
+/// ```
+///
+/// # Threads
+///
+/// "Its functions may only be called from `create...()` or `update...()` for the object currently
+/// created/updated, or from `endEditing()` for any object": always the model thread. This crate
+/// checks the thread and not the call, as the SDK's test host does, because JUCE plug-ins read the
+/// song as they paint. A call on another thread is refused and counted in
+/// [`Counts::off_model_thread`](crate::Counts::off_model_thread), and one on a marked audio thread
+/// in `wrong_thread_calls`. None of this crate's tables is locked while your methods run.
+///
+/// # What is checked
+///
+/// An event is checked before the plug-in sees it. One that is not
+/// [valid](HostContentEvent::is_valid), or of another kind than the reader's, reaches the plug-in
+/// as `NULL` and is counted in [`Counts::bad_content`](crate::Counts::bad_content). An event out of
+/// order is delivered and counted ("Event sort order is by ...").
+///
+/// A reader of the tempo map is refused and counted when the whole map has fewer than two points
+/// ("there must always be at least 2 sync points") or does not start at quarter note 0 ("a tempo
+/// sync point given at quarter 0"). So is a reader of bar signatures, keys or chords of a context
+/// whose tempo map, asked of you whole, is not valid ("a valid tempo map must be provided").
 pub trait ContentAccess: Send + 'static {
-    /// The grade of the content of type `content` of `subject`, or `None` when it is not available.
+    /// Returns how good your information of type `content` about `subject` is, or `None` if you
+    /// have none.
+    ///
+    /// See [`ContentAccess`] for an example.
     fn grade(
         &mut self,
         subject: HostContentSubject,
         content: ContentTypeId,
     ) -> Option<ContentGrade>;
 
-    /// A reader of the events of type `content` for `request`, or `None` when the host cannot give them (the
-    /// plug-in gets a null reader).
+    /// Returns the events of type `content` for `request`, or `None` if you cannot give them; the
+    /// plug-in then gets a null reader.
+    ///
+    /// See [`ContentAccess`] for an example.
     fn reader(
         &mut self,
         request: HostContentRequest,
@@ -258,8 +409,8 @@ fn c_name(name: Option<&String>) -> Option<CString> {
 }
 
 impl State {
-    /// The event at `index` in the plug-in's shape, or `None` for one that is refused (counted by the
-    /// caller).
+    /// The event at `index` in the plug-in's shape, or `None` for one that is refused (counted by
+    /// the caller).
     fn load(&mut self, index: usize) -> Result<*const c_void, Refusal> {
         let event = self.events.event(index).ok_or(Refusal::Missing)?;
         if event.content_type() != self.content || !event.is_valid() {
@@ -347,10 +498,12 @@ enum Refusal {
     OutOfOrder(*const c_void),
 }
 
-/// Whether a reader may be made or content be asked for: on the model thread. Counts what it refuses.
+/// Whether a reader may be made or content be asked for: on the model thread. Counts what it
+/// refuses.
 ///
-/// The header also names the ARA calls to ask from. The SDK's test host checks the thread alone, and JUCE's plug-ins ask
-/// from others: they make their playback renderer's audio reader as they are activated, and read the song as they paint.
+/// The header also names the ARA calls to ask from. The SDK's test host checks the thread alone,
+/// and JUCE's plug-ins ask from others: they make their playback renderer's audio reader as they
+/// are activated, and read the song as they paint.
 pub(crate) fn allowed(state: &ControllerState) -> bool {
     if !state.is_model_thread() {
         state.counters.off_model_thread.add(1);
@@ -530,9 +683,10 @@ unsafe extern "C" fn create_reader<S>(
     )
 }
 
-/// Whether a tempo map read whole is valid: "at least 2 sync points" and "a tempo sync point given at
-/// quarter 0, even if there is no actual tempo change at this point in time". (With a range the quarter 0
-/// rule holds only if quarter 0 lies in the range, which the app's reader alone knows: not checked.)
+/// Whether a tempo map read whole is valid: "at least 2 sync points" and "a tempo sync point given
+/// at quarter 0, even if there is no actual tempo change at this point in time". (With a range the
+/// quarter 0 rule holds only if quarter 0 lies in the range, which the app's reader alone knows:
+/// not checked.)
 fn whole_map_is_valid(events: &mut dyn HostContentSource) -> bool {
     events.len() >= 2
         && matches!(

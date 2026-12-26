@@ -62,8 +62,8 @@ pub(crate) fn range_ptr(
     range.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
 }
 
-/// "Host shall use the data type associated with the companion API that was used to create the respective
-/// document controller."
+/// "Host shall use the data type associated with the companion API that was used to create the
+/// respective document controller."
 fn check_arrangement(
     call: &'static str,
     companion: Companion,
@@ -138,11 +138,26 @@ impl Edit<'_> {
         &self.controller.state
     }
 
-    /// `updateDocumentProperties`.
+    /// Changes the document's properties (`updateDocumentProperties`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a name with a NUL.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a name with a NUL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::DocumentProperties;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// edit.update_document(&DocumentProperties::new().with_name("demo song (final)"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_document(&mut self, properties: &DocumentProperties<'_>) -> Result<(), Error> {
         const CALL: &str = "update the document";
@@ -170,8 +185,8 @@ struct ObjectKind<I, M> {
 }
 
 /// The destroy of one object: refuse with referrers before the plug-in is reached, mark the entry
-/// `Destroying` for the duration of the call (the plug-in may call back while it tears down), then free the
-/// slot.
+/// `Destroying` for the duration of the call (the plug-in may call back while it tears down), then
+/// free the slot.
 fn destroy_object<I: Copy + Eq + Hash + Into<u64>, M>(
     state: &ControllerState,
     call: &'static str,

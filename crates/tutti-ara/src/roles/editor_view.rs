@@ -8,10 +8,23 @@ use crate::error::{Error, ErrorKind};
 use crate::model::{range_ptr, range_raw};
 use crate::value::{PlaybackRegionId, PlaybackTime, RegionSequenceId, TimeRange};
 
-/// What the app selected, for an editor view.
+/// What the user has selected in your application, for the plug-in's editor to show.
 ///
-/// Lists are ordered by importance (the most important first), and an empty selection is valid. Built with
-/// [`new`](Self::new) and the `with_*` methods, as the property types are.
+/// Lists are ordered by importance (the most important first), and an empty selection is valid.
+/// Build one with [`new`](Self::new) and the `with_*` methods.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::tutti_units::Seconds;
+/// use tutti_ara::{PlaybackRegionId, RegionSequenceId, TimeRange, ViewSelection};
+///
+/// let selection = ViewSelection::new()
+///     .with_regions([PlaybackRegionId::new(1)])
+///     .with_sequences([RegionSequenceId::new(1)])
+///     .with_time_range(TimeRange::new(Seconds::new(8.0), Seconds::new(2.0)));
+/// assert_ne!(selection, ViewSelection::new());
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -22,27 +35,33 @@ pub struct ViewSelection {
 }
 
 impl ViewSelection {
-    /// The empty selection.
+    /// Creates the empty selection.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The selected playback regions.
+    /// Sets the selected playback regions.
+    ///
+    /// See [`ViewSelection`] for an example.
     #[must_use]
     pub fn with_regions(mut self, regions: impl IntoIterator<Item = PlaybackRegionId>) -> Self {
         self.regions = regions.into_iter().collect();
         self
     }
 
-    /// The selected region sequences.
+    /// Sets the selected region sequences.
+    ///
+    /// See [`ViewSelection`] for an example.
     #[must_use]
     pub fn with_sequences(mut self, sequences: impl IntoIterator<Item = RegionSequenceId>) -> Self {
         self.sequences = sequences.into_iter().collect();
         self
     }
 
-    /// The selected span of the song.
+    /// Sets the selected span of the song.
+    ///
+    /// See [`ViewSelection`] for an example.
     #[must_use]
     pub fn with_time_range(mut self, range: TimeRange<PlaybackTime>) -> Self {
         self.time_range = Some(range);
@@ -50,10 +69,22 @@ impl ViewSelection {
     }
 }
 
-/// The plug-in's editor view: told what the app selected and hid.
+/// The plug-in's editor window, told what you selected and hid.
 ///
 /// "The calls should only be made while the plug-in is showing its UI, or before" (`ARAInterface.h`
-/// line 3585): the app sends the selection when the editor is opened (or reopened) and when it changes.
+/// line 3585): send the selection when the editor is opened (or reopened) and when it changes.
+/// [`ExtensionInstance::editor_view`] makes the view.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::{EditorView, Error, RegionSequenceId, ViewSelection};
+///
+/// fn focus(mut view: EditorView<'_>, hidden: RegionSequenceId) -> Result<(), Error> {
+///     view.notify_selection(&ViewSelection::new())?;
+///     view.notify_hide_sequences(&[hidden])
+/// }
+/// ```
 pub struct EditorView<'a> {
     pub(super) bound: &'a mut ExtensionInstance,
 }
@@ -76,15 +107,21 @@ impl EditorView<'_> {
             .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
     }
 
-    /// `notifySelection`: replaces the previous selection. A selected object the app has since destroyed is
-    /// not an error for the plug-in ("selected objects may be deleted without updating the selection"), but
-    /// the call names only objects the controller holds.
+    /// Tells the editor the current selection, which replaces the previous one (`notifySelection`).
+    ///
+    /// A selected object you destroy afterwards is not an error for the plug-in ("selected objects
+    /// may be deleted without updating the selection"), but the call names only objects the
+    /// controller holds.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an id the controller does not hold,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a time range the header does not allow,
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an id the controller does not hold,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a time range the header does not allow, and
     /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// See [`EditorView`] for an example.
     pub fn notify_selection(&mut self, selection: &ViewSelection) -> Result<(), Error> {
         const CALL: &str = "notify an editor view of the selection";
         let instance = self.bound.live(CALL)?;
@@ -152,12 +189,19 @@ impl EditorView<'_> {
         })
     }
 
-    /// `notifyHideRegionSequences`: the sequences the editor hides; it un-hides what was hidden before.
+    /// Tells the editor which region sequences your application hides
+    /// (`notifyHideRegionSequences`).
+    ///
+    /// The list replaces the previous one, so a sequence left out is shown again.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for a sequence the controller does not hold,
+    /// Returns [`NotFound`](ErrorKind::NotFound) for a sequence the controller does not hold, and
     /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// See [`EditorView`] for an example.
     pub fn notify_hide_sequences(&mut self, sequences: &[RegionSequenceId]) -> Result<(), Error> {
         const CALL: &str = "notify an editor view of the hidden region sequences";
         let instance = self.bound.live(CALL)?;

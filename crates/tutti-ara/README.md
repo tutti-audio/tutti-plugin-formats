@@ -1,56 +1,68 @@
 # tutti-ara
 
-A safe Rust binding to ARA 2.3 (Audio Random Access) for **hosts**: share the host's document (musical contexts,
-region sequences, audio sources, audio modifications, playback regions) with a plug-in's document controller, answer
-the plug-in's calls for audio, archives and content, and bind plug-in instances to the controller.
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+![rust](https://img.shields.io/badge/rust-1.100%2B-orange)
+[![CI](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml)
 
-"ARA Audio Random Access" is a registered trademark of Celemony Software GmbH. This crate is a binding to that API:
-it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about whether software built on it
-is compatible with ARA plug-ins.
+Lets your Rust application host ARA plug-ins: pitch and timing editors that see a whole recording, not
+only the moment that is playing.
 
-It follows `tutti-clap`'s design: the controller is `!Send` and lives on the model thread, the model changes are the
-methods of an edit-cycle guard (`DocumentController::edit`), a call the header forbids is refused with a named error
-before the plug-in is reached, and the binding holds no policy: it starts no thread, reads no file and opens no audio
-device. The app runs the work it asks for and supplies the audio (`AudioAccess`), the archive streams and the
-content it offers the plug-in.
+"ARA Audio Random Access" is a registered trademark of Celemony Software GmbH. This crate is a binding
+to that API: it is not made, endorsed or certified by Celemony Software GmbH, and says nothing about
+whether software built on it is compatible with ARA plug-ins.
 
-```rust,no_run
-use tutti_ara::{
-    AssertMode, AudioAccess, DocumentProperties, Factory, Generation, HostServices,
-    MusicalContextId, MusicalContextProperties,
-};
+- Show the plug-in your song: its tracks, its recordings and where each one is heard.
+- Hand it the samples when it asks, and tell it the tempo, bars, keys and chords.
+- Read back the notes and tempo it found, and save its edits with your project.
+- Works with CLAP and VST 3 plug-ins, and with version 2 Audio Units on macOS.
 
-# fn demo(factory: &Factory, main: tutti_ara::tutti_rt_main_thread::MainThreadMarker, audio: impl AudioAccess) -> Result<(), tutti_ara::Error> {
-let init = factory.initialize(main, Generation::V2_3Final, AssertMode::Count)?;
-let services = HostServices::builder(audio).with_model_updates().build();
-let mut controller = init
-    .create_controller(main, services, &DocumentProperties::new().with_name("song"))?;
-let mut edit = controller.edit()?;
-edit.create_musical_context(MusicalContextId::new(1), &MusicalContextProperties::new())?;
-edit.finish();
-# Ok(())
-# }
+## Example
+
+Not yet on crates.io, so depend on the repository by commit (see
+[Installing](https://github.com/tutti-audio/tutti-plugin-formats#installing)):
+
+```toml
+[dependencies]
+tutti-ara = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<commit>", features = ["vst3"] }
 ```
 
-The crate documentation has the path of an app, the threading model, the error kinds, the plug-in instance roles and
-the realtime rules. Beyond the model, it covers content readers and analysis requests, the processing algorithms a
-plug-in offers, the licence query for headless use, store and restore of archives (and audio file chunks), head and
-tail time for render threads, and the host's own content for the plug-in to read.
+This puts an empty song in front of a plug-in. You supply the plug-in's factory and, through
+`AudioAccess`, the samples:
 
-A plug-in reaches its factory through its format: the `clap`, `vst3` and `au` cargo features add the public modules `tutti_ara::clap`,
-`tutti_ara::vst3` and, on macOS, `tutti_ara::au` (each with `factory`, `bind` and `playback_renderer`), each over its one format crate
-(`tutti-clap`, `tutti-vst3`, `tutti-au`), to find the ARA factory of a loaded plug-in and bind an instance. `clap` and `vst3` also list a
-library's `factories`. Audio Units are version 2 ones: ARA reaches a version 3 unit over a message channel, which is not here. The core depends on no format crate. Cargo features, all off by default: `clap`, `vst3`, `au` and
-`serde` (every value
-an app sends to a plug-in it runs in another process).
+```rust,no_run
+use tutti_ara::tutti_rt_main_thread::MainThreadMarker;
+use tutti_ara::*;
 
-Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in
-the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#installing). The raw layer is
-[`tutti-ara-sys`](https://github.com/tutti-audio/tutti-ara-sys), which carries the ARA SDK's headers under the
-SDK's Apache-2.0 licence. This crate contains no SDK text.
+fn open_song(
+    factory: &Factory,
+    main: MainThreadMarker,
+    audio: impl AudioAccess,
+) -> Result<DocumentController, Box<dyn std::error::Error>> {
+    let init = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+    let services = HostServices::builder(audio).with_model_updates().build();
+    let document = DocumentProperties::new().with_name("demo song");
+    let mut controller = init.create_controller(main, services, &document)?;
 
-Loading a plug-in runs its code: the binding makes every call checkable from safe Rust, but cannot make a plug-in's own
-code safe.
+    // Changes to the song are made in an edit cycle.
+    let mut edit = controller.edit()?;
+    edit.create_musical_context(MusicalContextId::new(1), &MusicalContextProperties::new())?;
+    edit.finish();
+    Ok(controller)
+}
+fn main() {
+    // Call `open_song` with the factory of a loaded plug-in.
+}
+```
+
+## More
+
+- `cargo doc --open -p tutti-ara` explains the model and builds a whole arrangement step by step.
+- The C declarations are in [`tutti-ara-sys`](https://github.com/tutti-audio/tutti-ara-sys), which
+  carries the ARA SDK's headers under the SDK's Apache-2.0 licence. This crate contains no SDK text.
+- Needs a 64-bit target and Rust 1.100 or newer.
+
+Loading a plug-in runs its code: the binding makes every call checkable from safe Rust, but cannot make
+a plug-in's own code safe.
 
 Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 

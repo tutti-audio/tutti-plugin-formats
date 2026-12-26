@@ -5,7 +5,39 @@ use crate::host::with_state;
 use crate::table::Kind;
 use crate::value::{PlaybackTime, TimeRange};
 
-/// What the plug-in asked the host to do with playback.
+/// Something the plug-in asks the host to do with playback, such as when the user presses play in
+/// its window.
+///
+/// Offer the service with
+/// [`with_playback_requests`](crate::HostServicesBuilder::with_playback_requests) and read the
+/// requests as [`Event::PlaybackRequest`](crate::Event). The header: "The functions in this
+/// interface may be called concurrently, but not from render-threads. The host may choose to ignore
+/// any of these requests." One made on a marked audio thread is dropped and counted.
+///
+/// The current playback position reaches the plug-in through its plug-in format, not through ARA.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{Event, PlaybackRequest};
+///
+/// # let main = main_thread();
+/// let services = HostServices::builder(NoAudio).with_playback_requests(16).build();
+/// let mut controller = controller_with(main, services);
+/// for event in controller.events() {
+///     if let Event::PlaybackRequest(request) = event {
+///         match request {
+///             PlaybackRequest::Start => println!("press play"),
+///             PlaybackRequest::SetPosition(at) => println!("go to {} s", at.get()),
+///             other => println!("{other:?}"),
+///         }
+///     }
+/// }
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

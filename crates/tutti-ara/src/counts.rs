@@ -6,65 +6,83 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_rt_metrics::SharedCounter;
 use tutti_units::Losses;
 
-/// The counts of one controller, read with [`DocumentController::counts`](crate::DocumentController::counts).
+/// What has gone wrong so far: refused calls, lost requests and caught panics, as counts.
 ///
-/// Plain data, printable with `{:?}`. The counts only grow. The process-wide ones, `realtime_reads`, `realtime_requests`,
-/// `wrong_thread_calls`, `late_calls` and `leaked_controllers`, are the counts of a callback that was refused before
-/// its controller could be looked up (or of a controller that is gone), which a controller cannot hold.
-/// `realtime_reads`, `realtime_requests` and `wrong_thread_calls` count only threads inside a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope): see [`HostServices`](crate::HostServices).
+/// Read them with [`DocumentController::counts`](crate::DocumentController::counts). They only
+/// grow. A healthy session has all of them at zero.
+///
+/// Some counts are of calls refused before their controller could be looked up, so they are shared
+/// by every controller of the process: `realtime_reads`, `realtime_requests`, `wrong_thread_calls`,
+/// `late_calls` and `leaked_controllers`. The first three count only threads marked with a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope).
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let controller = song(main)?;
+/// let counts = controller.counts();
+/// assert_eq!(counts.panics, 0);
+/// assert_eq!(counts.read_failures, 0);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Counts {
-    /// Callbacks that named an object of this controller by a ref that is stale or of the wrong kind; they
-    /// were answered with the C fallback.
+    /// Callbacks that named an object of this controller by a ref that is stale or of the wrong
+    /// kind; they were answered with the C fallback.
     pub stale_refs: u64,
     /// Panics caught in a plug-in call or an app callback.
     pub panics: u64,
-    /// Audio reads answered `kARAFalse` (with silence): the app's read failed or panicked, the reader was
-    /// stale, busy or broken, or the length was bad.
+    /// Audio reads answered `kARAFalse` (with silence): the app's read failed or panicked, the
+    /// reader was stale, busy or broken, or the length was bad.
     pub read_failures: u64,
-    /// Audio reads refused because another thread was inside the same reader (the header allows one thread
-    /// per reader).
+    /// Audio reads refused because another thread was inside the same reader (the header allows one
+    /// thread per reader).
     pub concurrent_reads: u64,
-    /// Audio readers and content reads the plug-in asked for on another thread than the model thread, which the
-    /// header does not allow; refused (null, or no content).
+    /// Audio readers and content reads the plug-in asked for on another thread than the model
+    /// thread, which the header does not allow; refused (null, or no content).
     pub off_model_thread: u64,
-    /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all the
-    /// same: a dirty mark is never lost.
+    /// Model-update notifications that arrived outside `notifyModelUpdates`. They are recorded all
+    /// the same: a dirty mark is never lost.
     pub model_updates_outside: u64,
-    /// Callback arguments the header does not allow: an analysis state it does not list, a progress outside
-    /// `0..=1`.
+    /// Callback arguments the header does not allow: an analysis state it does not list, a progress
+    /// outside `0..=1`.
     pub bad_arguments: u64,
     /// Audio reads whose sample count is negative or too large for a buffer (the read still answers
     /// `kARAFalse`).
     pub bad_read_lengths: u64,
-    /// Archive callbacks that came while no `store` or `restore` was running, or with the ref of one that has
-    /// ended; they were answered `kARAFalse` without reaching the app's stream, and so is a call that
-    /// found the slot closed while it was draining.
+    /// Archive callbacks that came while no `store` or `restore` was running, or with the ref of
+    /// one that has ended; they were answered `kARAFalse` without reaching the app's stream, and so
+    /// is a call that found the slot closed while it was draining.
     pub late_archive_calls: u64,
     /// Archive callbacks that arrived while another callback was using the app's stream (answered
     /// `kARAFalse`).
     pub concurrent_archive_calls: u64,
-    /// Events of the host's content the binding did not give the plug-in because they are not valid (see
-    /// [`host_content`](crate::ContentAccess)), and a tempo map with fewer than two points.
+    /// Events of the host's content the binding did not give the plug-in because they are not valid
+    /// (see [`host_content`](crate::ContentAccess)), and a tempo map with fewer than two points.
     pub bad_content: u64,
-    /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any lookup
-    /// (process-wide: finding the controller takes a lock; [`thread_realtime_reads`] tells one plug-in's).
+    /// Audio reads that arrived on a thread inside a realtime scope: answered silence before any
+    /// lookup (process-wide: finding the controller takes a lock; [`thread_realtime_reads`] tells
+    /// one plug-in's).
     pub realtime_reads: u64,
-    /// Playback requests that arrived on a thread inside a realtime scope: dropped before any lookup
-    /// (process-wide).
+    /// Playback requests that arrived on a thread inside a realtime scope: dropped before any
+    /// lookup (process-wide).
     pub realtime_requests: u64,
     /// Playback requests dropped because the app's queue of them was full.
     pub playback_requests_lost: Losses,
-    /// Head and tail times the plug-in answered that the header does not allow (not finite, or negative): the
-    /// handle answers `None` for them.
+    /// Head and tail times the plug-in answered that the header does not allow (not finite, or
+    /// negative): the handle answers `None` for them.
     pub bad_head_tail_times: u64,
-    /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime scope, or
-    /// on a thread the header does not allow: refused before any lookup (process-wide).
+    /// Callbacks other than reads and playback requests that arrived on a thread inside a realtime
+    /// scope, or on a thread the header does not allow: refused before any lookup (process-wide).
     pub wrong_thread_calls: u64,
-    /// Calls the plug-in made with a controller ref that no controller holds any more (process-wide).
+    /// Calls the plug-in made with a controller ref that no controller holds any more
+    /// (process-wide).
     pub late_calls: u64,
     /// Controllers whose last holder was dropped off the thread they were made on: they are leaked
     /// (process-wide).
@@ -98,11 +116,20 @@ thread_local! {
     static THREAD_REALTIME_READS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// How many of [`Counts::realtime_reads`] the calling thread made: cumulative, and read without a lock or an allocation.
+/// Returns how many audio reads the calling thread has made while marked as an audio thread.
 ///
-/// A plug-in's `process` runs on the thread that calls it, so what this grows by over the call is that plug-in's own
-/// reads, where [`Counts::realtime_reads`] is every plug-in's of the process. A read a plug-in makes on another thread
-/// inside a realtime scope (a task of CLAP's thread pool) is that thread's.
+/// A plug-in's processing runs on the thread that calls it, so what this grows by over one call is
+/// that plug-in's own reads, where [`Counts::realtime_reads`] counts every plug-in's. A read a
+/// plug-in makes on another marked thread (such as a CLAP thread pool task) is that thread's. It
+/// takes no lock and allocates nothing.
+///
+/// # Examples
+///
+/// ```
+/// let before = tutti_ara::thread_realtime_reads();
+/// // ...run one plug-in's process call here...
+/// assert_eq!(tutti_ara::thread_realtime_reads(), before);
+/// ```
 #[must_use]
 pub fn thread_realtime_reads() -> u64 {
     THREAD_REALTIME_READS.try_with(Cell::get).unwrap_or(0)

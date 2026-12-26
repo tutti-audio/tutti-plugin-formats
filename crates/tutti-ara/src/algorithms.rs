@@ -9,10 +9,12 @@ use crate::error::{Error, ErrorKind};
 use crate::factory::read_text;
 use crate::value::{AudioSourceId, PersistentIdBuf};
 
-/// A position in the list of processing algorithms the plug-in offers (the `algorithmIndex` of the header).
+/// A position in the plug-in's list of analysis algorithms.
 ///
-/// Only the plug-in's own list makes one: [`processing_algorithms`](DocumentController::processing_algorithms)
-/// and [`algorithm_for`](DocumentController::algorithm_for).
+/// Only the plug-in's list makes one, through
+/// [`processing_algorithms`](DocumentController::processing_algorithms) or
+/// [`algorithm_for`](DocumentController::algorithm_for), so a request names an algorithm the
+/// plug-in listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct AlgorithmIndex(i32);
@@ -36,7 +38,22 @@ impl<'de> serde::Deserialize<'de> for AlgorithmIndex {
 }
 
 impl AlgorithmIndex {
-    /// The position in the list, from 0.
+    /// Returns the position in the list, from 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let controller = song(main)?;
+    /// for algorithm in controller.processing_algorithms()? {
+    ///     let (index, properties) = algorithm?;
+    ///     println!("{}: {}", index.get(), properties.name);
+    /// }
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use]
     pub fn get(self) -> usize {
         // The index is below an `i32` count, which is not negative.
@@ -44,7 +61,17 @@ impl AlgorithmIndex {
     }
 }
 
-/// What the plug-in says of one processing algorithm (`ARAProcessingAlgorithmProperties`).
+/// What the plug-in says about one of its analysis algorithms.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::AlgorithmProperties;
+///
+/// fn menu_entry(algorithm: &AlgorithmProperties) -> String {
+///     format!("{} ({})", algorithm.name, algorithm.persistent_id)
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -73,8 +100,12 @@ struct Algorithms {
 }
 
 impl ControllerState {
-    /// The algorithm calls and the count, or `None` for a plug-in that offers no algorithms (no count call, or
-    /// a count of 0).
+    // The header makes the group optional: "If this optional method is not implemented or the call
+    // returns 0, then the plug-in does not support algorithm selection through the host and the
+    // other related functions below must not be called", and each of the other three "must be
+    // implemented if getProcessingAlgorithmsCount() is implemented".
+    /// The algorithm calls and the count, or `None` for a plug-in that offers no algorithms (no
+    /// count call, or a count of 0).
     fn algorithms(&self, call: &'static str) -> Result<Option<Algorithms>, Error> {
         let instance = self.instance(call)?;
         let interface = &instance.interface;
@@ -162,11 +193,25 @@ impl ControllerState {
     }
 }
 
-/// The processing algorithms a plug-in offers, in the order of its list ("the host should present the
-/// algorithms to the user in the order of this list"). Each item is the algorithm's [`AlgorithmIndex`] and its
-/// properties, or why the plug-in's answer for it was refused ([`Malformed`](ErrorKind::Malformed)).
+/// The plug-in's analysis algorithms, in its order.
 ///
-/// It borrows the [`DocumentController`].
+/// "The host should present the algorithms to the user in the order of this list." Each item is an
+/// [`AlgorithmIndex`] and its properties, or the reason the plug-in's answer was refused
+/// ([`Malformed`](ErrorKind::Malformed)). It borrows the [`DocumentController`].
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let controller = song(main)?;
+/// // The test plug-in offers no choice of algorithm.
+/// let algorithms = controller.processing_algorithms()?;
+/// assert_eq!(algorithms.len(), 0);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 pub struct ProcessingAlgorithms<'c> {
     state: &'c ControllerState,
     algorithms: Option<Algorithms>,
@@ -212,17 +257,44 @@ impl ExactSizeIterator for ProcessingAlgorithms<'_> {}
 impl std::iter::FusedIterator for ProcessingAlgorithms<'_> {}
 
 impl DocumentController {
-    /// `getProcessingAlgorithmsCount` and `getProcessingAlgorithmProperties`: the algorithms the plug-in offers
-    /// for analysis, in its order. Empty for a plug-in that does not offer algorithm selection through the host.
+    /// Returns the analysis algorithms the plug-in lets the host choose between.
     ///
-    /// The header sets no edit-cycle or ordering rule for these two calls beyond the model thread every
-    /// controller call is made on; the controller handle is `!Send`.
+    /// A plug-in may offer several ways to analyse a recording, such as one for a solo voice and
+    /// one for chords. The list is empty for a plug-in that does not let the host choose.
+    ///
+    /// The calls behind this are `getProcessingAlgorithmsCount` and
+    /// `getProcessingAlgorithmProperties`.
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while a content reader is open, [`Gone`](ErrorKind::Gone) while the controller
-    /// closes, [`Malformed`](ErrorKind::Malformed) for a plug-in that implements the count and not all of the
-    /// other three calls or answers a count that is negative or above 1,048,576 (2^20).
+    /// Returns [`Busy`](ErrorKind::Busy) while a content reader is open, [`Gone`](ErrorKind::Gone)
+    /// while the controller closes, and [`Malformed`](ErrorKind::Malformed) for a plug-in that has
+    /// the count but not all of the other three calls, or answers a count that is negative or above
+    /// 1,048,576.
+    ///
+    /// # Examples
+    ///
+    /// Listing what to show the user, and picking the first for the vocal take:
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut first = None;
+    /// for algorithm in controller.processing_algorithms()? {
+    ///     let (index, properties) = algorithm?;
+    ///     println!("{}: {}", index.get(), properties.name);
+    ///     first.get_or_insert(index);
+    /// }
+    ///
+    /// if let Some(index) = first {
+    ///     controller.edit()?.request_algorithm(TAKE, index)?;
+    /// }
+    /// # assert!(first.is_none()); // the test plug-in offers none
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn processing_algorithms(&self) -> Result<ProcessingAlgorithms<'_>, Error> {
         const CALL: &str = "list the processing algorithms";
         let state = &*self.state;
@@ -235,21 +307,39 @@ impl DocumentController {
         })
     }
 
-    /// `getProcessingAlgorithmForAudioSource`: the algorithm the plug-in currently uses for `source`.
+    /// Returns the algorithm the plug-in uses for `source`.
     ///
-    /// After an analysis the host can read which algorithm was used, particularly after it asked for one with
-    /// [`Edit::request_algorithm`] and the plug-in could not satisfy it (or the user changed it in the
-    /// plug-in's UI). **Do not call it while [`analysis_incomplete`](Self::analysis_incomplete) is true**: until
-    /// the first analysis completes the answer "may be an abstract default" ("the returned value is likely
-    /// stale"). The binding does not refuse it; the header words it as advice.
+    /// Read it after an analysis, above all when you asked for one with [`Edit::request_algorithm`]
+    /// and the plug-in could not oblige, or the user changed it in the plug-in's window.
+    ///
+    /// **Do not call it while [`analysis_incomplete`](Self::analysis_incomplete) is true**: until
+    /// the first analysis completes, the answer "may be an abstract default" (the header: "the
+    /// returned value is likely stale"). The header words this as advice, and the call is not
+    /// refused.
     ///
     /// # Errors
     ///
-    /// [`Unsupported`](ErrorKind::Unsupported) for a plug-in that offers no algorithms,
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown source, [`Busy`](ErrorKind::Busy) while a content
-    /// reader is open, [`Gone`](ErrorKind::Gone) while the controller closes,
-    /// [`Malformed`](ErrorKind::Malformed) for an index outside the plug-in's list or a plug-in that breaks
-    /// the "implemented together" rule.
+    /// Returns [`Unsupported`](ErrorKind::Unsupported) for a plug-in that offers no algorithms,
+    /// [`NotFound`](ErrorKind::NotFound) for an unknown source, [`Busy`](ErrorKind::Busy) while a
+    /// content reader is open, [`Gone`](ErrorKind::Gone) while the controller closes, and
+    /// [`Malformed`](ErrorKind::Malformed) for an index outside the plug-in's list or a plug-in
+    /// missing part of this group of calls.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let controller = song(main)?;
+    /// // This plug-in has no algorithms to choose between.
+    /// let error = controller.algorithm_for(TAKE).unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Unsupported);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn algorithm_for(&self, source: AudioSourceId) -> Result<AlgorithmIndex, Error> {
         const CALL: &str = "get the processing algorithm of an audio source";
         let state = &*self.state;
@@ -275,20 +365,25 @@ impl DocumentController {
 }
 
 impl Edit<'_> {
-    /// `requestProcessingAlgorithmForAudioSource`: asks that any future analysis of `source` use the algorithm
-    /// at `index`, both the one the host requests with `request_analysis` and the ones the plug-in does on
-    /// demand.
+    /// Asks the plug-in to use the algorithm at `index` for later analyses of `source`.
     ///
-    /// It "typically results in a model graph edit", so the header has it "guarded by beginEditing() and
-    /// endEditing()": it is a method of the edit cycle. The plug-in "is not required to heed this request":
-    /// read [`algorithm_for`](DocumentController::algorithm_for) after the analysis to learn what it used.
+    /// It covers the analyses you ask for with
+    /// [`request_analysis`](DocumentController::request_analysis) and those the plug-in starts
+    /// itself. It "typically results in a model graph edit", so the header says calling it "must be
+    /// guarded by beginEditing() and endEditing()". The plug-in "is not required to heed this
+    /// request": read [`algorithm_for`](DocumentController::algorithm_for) after the analysis.
     ///
     /// # Errors
     ///
-    /// [`Unsupported`](ErrorKind::Unsupported) for a plug-in that offers no algorithms,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for an index past the plug-in's list or a deactivated source,
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown source, [`Busy`](ErrorKind::Busy) while a content reader
-    /// is open, [`Malformed`](ErrorKind::Malformed) for a plug-in that breaks the "implemented together" rule.
+    /// Returns [`Unsupported`](ErrorKind::Unsupported) for a plug-in that offers no algorithms,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for an index past the plug-in's list or a
+    /// deactivated source, [`NotFound`](ErrorKind::NotFound) for an unknown source,
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open, and
+    /// [`Malformed`](ErrorKind::Malformed) for a plug-in missing part of this group of calls.
+    ///
+    /// # Examples
+    ///
+    /// See [`DocumentController::processing_algorithms`].
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn request_algorithm(
         &mut self,
@@ -319,7 +414,8 @@ impl Edit<'_> {
     }
 }
 
-/// The algorithm calls of a plug-in that offers algorithms; [`Unsupported`](ErrorKind::Unsupported) for one that does not.
+/// The algorithm calls of a plug-in that offers algorithms; [`Unsupported`](ErrorKind::Unsupported)
+/// for one that does not.
 fn offered(state: &ControllerState, call: &'static str) -> Result<Algorithms, Error> {
     state.algorithms(call)?.ok_or_else(|| {
         Error::in_call(

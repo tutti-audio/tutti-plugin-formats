@@ -16,7 +16,47 @@ use crate::value::{AnalysisState, ContentUpdateFlags, Generation};
 /// What tells the app that a playback request was queued.
 pub(crate) type Notify = Arc<dyn Fn() + Send + Sync>;
 
-/// What the app offers the plug-in to call back. Built with [`HostServices::builder`].
+/// What your application offers the plug-in to call: its audio samples, and optionally more.
+///
+/// Build one with [`HostServices::builder`] and give it to
+/// [`Initialized::create_controller`](crate::Initialized::create_controller). The samples are
+/// required, because only your application has them. Without an optional service, the plug-in is
+/// told that the host does not provide it.
+///
+/// | Service | Offered with |
+/// |---|---|
+/// | audio samples | [`builder`](Self::builder), always |
+/// | saving and loading the plug-in's archive | always; see [`DocumentController::store`](crate::DocumentController::store) |
+/// | reports of what the plug-in changed | [`HostServicesBuilder::with_model_updates`] |
+/// | the song's tempo, bars, keys and chords | [`HostServicesBuilder::with_content_access`] |
+/// | requests to start, stop or move playback | [`HostServicesBuilder::with_playback_requests`] |
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::HostServices;
+///
+/// let services = HostServices::builder(NoAudio)
+///     .with_model_updates()
+///     .with_playback_requests(16)
+///     .build();
+/// let facts = services.facts();
+/// assert!(facts.model_updates());
+/// assert_eq!(facts.playback_requests(), Some(16));
+/// assert!(!facts.content_access());
+/// ```
+///
+/// # Audio threads
+///
+/// The header forbids the plug-in these calls on an audio thread. One that comes anyway is refused
+/// before any lock is taken, but only if the thread is marked with a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (see
+/// [the crate page](crate#marking-audio-threads)). From an unmarked thread it takes locks, which
+/// nothing can detect. [`Counts::realtime_reads`](crate::Counts::realtime_reads),
+/// `realtime_requests` and `wrong_thread_calls` count marked threads only.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct HostServices {
@@ -32,8 +72,11 @@ pub struct HostServices {
 }
 
 impl HostServices {
-    /// What the services offer, without the app's code: what an app that serves the plug-in from another
-    /// process sends there.
+    /// Returns which services are offered, without your code.
+    ///
+    /// An application that runs the plug-in in another process sends this there.
+    ///
+    /// See [`HostServices`] for an example.
     #[must_use]
     pub fn facts(&self) -> ServiceFacts {
         ServiceFacts {
@@ -44,27 +87,42 @@ impl HostServices {
         }
     }
 
-    /// The app's audio access.
+    /// Returns your audio access.
     #[must_use]
     pub fn audio_access(&self) -> &Arc<dyn AudioAccess> {
         &self.audio
     }
 
-    /// What [`with_playback_notify`](HostServicesBuilder::with_playback_notify) was given.
+    /// Returns the function given to [`HostServicesBuilder::with_playback_notify`].
     #[must_use]
     pub fn playback_notify(&self) -> Option<&Arc<dyn Fn() + Send + Sync>> {
         self.playback_notify.as_ref()
     }
 
-    /// Calls `f` with the app's content access; `None` when the services have none. The access is locked for the
-    /// call, so `f` must not reach it again.
+    /// Calls `f` with your content access, or returns `None` if the services have none.
+    ///
+    /// The access is locked during the call, so `f` must not reach it again.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::HostServices;
+    ///
+    /// let services = HostServices::builder(NoAudio).build();
+    /// assert_eq!(services.with_content(|_| ()), None);
+    /// ```
     pub fn with_content<R>(&self, f: impl FnOnce(&mut dyn crate::ContentAccess) -> R) -> Option<R> {
         self.content
             .as_ref()
             .map(|content| f(&mut **content.lock()))
     }
 
-    /// A builder: the audio access is the one thing every host gives, the rest is optional.
+    /// Starts building the services, with your audio access.
+    ///
+    /// See [`HostServices`] for an example.
     #[must_use]
     pub fn builder(audio: impl AudioAccess) -> HostServicesBuilder {
         HostServicesBuilder {
@@ -89,9 +147,25 @@ impl std::fmt::Debug for HostServices {
     }
 }
 
-/// What [`HostServices`] offer, without the app's code (see [`HostServices::facts`]).
+/// Which services a [`HostServices`] offers, as a plain value. See [`HostServices::facts`].
 ///
-/// With the `serde` feature, reading one back refuses a queue or a region count above the builder's maximum.
+/// With the `serde` feature, reading one back refuses a queue or a region count above the builder's
+/// maximum.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::HostServices;
+///
+/// let facts = HostServices::builder(NoAudio).with_playback_requests(8).build().facts();
+/// assert!(!facts.model_updates());
+/// assert!(!facts.content_access());
+/// assert_eq!(facts.playback_requests(), Some(8));
+/// assert_eq!(facts.max_regions(), HostServices::builder(NoAudio).build().facts().max_regions());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ServiceFacts {
@@ -102,25 +176,26 @@ pub struct ServiceFacts {
 }
 
 impl ServiceFacts {
-    /// Whether the plug-in gets the model update interface.
+    /// Returns whether the plug-in can report its changes.
     #[must_use]
     pub fn model_updates(&self) -> bool {
         self.model_updates
     }
 
-    /// Whether the plug-in gets the content access interface.
+    /// Returns whether the plug-in can read the song's content.
     #[must_use]
     pub fn content_access(&self) -> bool {
         self.content_access
     }
 
-    /// The capacity of the playback request queue, when the plug-in gets the playback interface.
+    /// Returns how many playback commands can be queued, or `None` if playback requests are not
+    /// offered.
     #[must_use]
     pub fn playback_requests(&self) -> Option<usize> {
         self.playback_requests
     }
 
-    /// The most playback regions the controller takes.
+    /// Returns the most playback regions the controller takes.
     #[must_use]
     pub fn max_regions(&self) -> usize {
         self.max_regions
@@ -162,7 +237,7 @@ impl<'de> serde::Deserialize<'de> for ServiceFacts {
     }
 }
 
-/// Builds [`HostServices`].
+/// Builds [`HostServices`], which has an example.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct HostServicesBuilder {
@@ -186,38 +261,45 @@ impl std::fmt::Debug for HostServicesBuilder {
 }
 
 impl HostServicesBuilder {
-    /// Offers the model-update interface: the plug-in tells the host what changed, drained by
-    /// [`events`](crate::DocumentController::events) and [`take_notices`](crate::DocumentController::take_notices).
-    /// Without it the plug-in sees a null interface, and is not told to send them.
+    /// Lets the plug-in report what it changed.
+    ///
+    /// Read the reports with [`events`](crate::DocumentController::events) and
+    /// [`take_notices`](crate::DocumentController::take_notices). Without this the plug-in is told
+    /// not to send them.
+    ///
+    /// See [`HostServices`] for an example.
     #[must_use]
     pub fn with_model_updates(mut self) -> Self {
         self.model_updates = true;
         self
     }
 
-    /// Offers the content access: the song's timeline and what the host knows of an audio source, read by
-    /// the plug-in (see [`ContentAccess`](crate::ContentAccess)). Without it the plug-in sees a null
-    /// interface.
+    /// Lets the plug-in read the song's tempo, bars, keys and chords, and what you know of a
+    /// recording.
+    ///
+    /// See [`ContentAccess`](crate::ContentAccess) for an example.
     #[must_use]
     pub fn with_content_access(mut self, access: impl crate::ContentAccess) -> Self {
         self.content = Some(crate::host_content::shared(access));
         self
     }
 
-    /// Offers the playback controller: the plug-in's requests to start, stop or move playback are queued
-    /// until the app takes them with [`events`](crate::DocumentController::events) as
-    /// [`Event::PlaybackRequest`](crate::Event).
+    /// Lets the plug-in ask the host to start, stop or move playback.
     ///
-    /// A request to move the position and a request to set the cycle are levels: the queue holds the latest
-    /// of each, replaced in place, and never refuses them. The other requests are commands and stay in order;
-    /// `capacity` is the most of them held, and one that finds the queue full is dropped and counted in
-    /// [`playback_requests_lost`](crate::Counts::playback_requests_lost). Without it the plug-in sees a null
-    /// interface.
+    /// The requests are queued until you take them with
+    /// [`events`](crate::DocumentController::events) as [`Event::PlaybackRequest`](crate::Event). A
+    /// request for a position or a cycle range replaces the one waiting, and is never refused.
+    /// Start, stop and enabling the cycle are kept in order, at most `capacity` of them; one more
+    /// is dropped and counted in [`playback_requests_lost`](crate::Counts::playback_requests_lost).
     ///
     /// # Panics
     ///
-    /// If `capacity` is above [`MAX_PLAYBACK_REQUESTS`](Self::MAX_PLAYBACK_REQUESTS): the queue is allocated
-    /// once, up front, and an unreasonable capacity would abort the process there.
+    /// Panics if `capacity` is above [`MAX_PLAYBACK_REQUESTS`](Self::MAX_PLAYBACK_REQUESTS): the
+    /// queue is allocated at once, and an unreasonable size would abort the process there.
+    ///
+    /// # Examples
+    ///
+    /// See [`HostServices`] for an example.
     #[must_use]
     pub fn with_playback_requests(mut self, capacity: usize) -> Self {
         assert!(
@@ -229,29 +311,65 @@ impl HostServicesBuilder {
         self
     }
 
-    /// Calls `notify` after a playback request is queued, so that an app that sleeps can drain it at once. It
-    /// runs on the plug-in's thread that made the request, never inside a realtime scope (such a request is
-    /// refused), and must not call the controller. Without
-    /// [`with_playback_requests`](Self::with_playback_requests) there is no request and no call.
+    /// Calls `notify` when a playback request has been queued, so that a sleeping application can
+    /// act.
+    ///
+    /// It runs on the plug-in's thread that made the request, never on a marked audio thread, and
+    /// must not call the controller. Without
+    /// [`with_playback_requests`](Self::with_playback_requests) it is never called.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use std::sync::mpsc;
+    /// use tutti_ara::HostServices;
+    ///
+    /// let (wake, woken) = mpsc::channel();
+    /// let services = HostServices::builder(NoAudio)
+    ///     .with_playback_requests(16)
+    ///     .with_playback_notify(move || {
+    ///         let _ = wake.send(()); // wake the thread that reads `events`
+    ///     })
+    ///     .build();
+    /// assert!(services.playback_notify().is_some());
+    /// # drop(woken);
+    /// ```
     #[must_use]
     pub fn with_playback_notify(mut self, notify: impl Fn() + Send + Sync + 'static) -> Self {
         self.playback_notify = Some(Arc::new(notify));
         self
     }
 
-    /// The most commands [`with_playback_requests`](Self::with_playback_requests) may hold.
+    /// The most commands [`with_playback_requests`](Self::with_playback_requests) may queue.
     pub const MAX_PLAYBACK_REQUESTS: usize = 65_536;
 
-    /// How many playback regions the controller can hold at once: the head and tail time of each is read from
-    /// a render thread without a lock (see [`HeadTailTimes`](crate::HeadTailTimes)), from a table allocated
-    /// once, here, at [`DEFAULT_MAX_REGIONS`](Self::DEFAULT_MAX_REGIONS) unless this says otherwise (16 bytes a
-    /// region). [`create_playback_region`](crate::Edit::create_playback_region) answers
-    /// [`Busy`](crate::ErrorKind::Busy) past it, before the plug-in is reached.
+    /// Sets how many playback regions the controller can hold at once.
+    ///
+    /// The default is [`DEFAULT_MAX_REGIONS`](Self::DEFAULT_MAX_REGIONS). The number is fixed
+    /// because an audio thread reads each region's head and tail time without a lock (see
+    /// [`HeadTailTimes`](crate::HeadTailTimes)), from a table allocated once, 16 bytes a region.
+    /// [`create_playback_region`](crate::Edit::create_playback_region) returns
+    /// [`Busy`](crate::ErrorKind::Busy) past it.
     ///
     /// # Panics
     ///
-    /// If `regions` is above [`MAX_REGIONS`](Self::MAX_REGIONS): the table is allocated at once and an
-    /// unreasonable size would abort the process there.
+    /// Panics if `regions` is above [`MAX_REGIONS`](Self::MAX_REGIONS): the table is allocated at
+    /// once, and an unreasonable size would abort the process there.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::HostServices;
+    ///
+    /// let services = HostServices::builder(NoAudio).with_max_regions(64).build();
+    /// assert_eq!(services.facts().max_regions(), 64);
+    /// ```
     #[must_use]
     pub fn with_max_regions(mut self, regions: usize) -> Self {
         assert!(
@@ -263,14 +381,26 @@ impl HostServicesBuilder {
         self
     }
 
-    /// The number of playback regions a controller holds unless [`with_max_regions`](Self::with_max_regions)
-    /// says otherwise.
+    /// How many playback regions a controller holds unless
+    /// [`with_max_regions`](Self::with_max_regions) says otherwise.
     pub const DEFAULT_MAX_REGIONS: usize = 4_096;
 
-    /// The most regions [`with_max_regions`](Self::with_max_regions) may name.
+    /// The most regions [`with_max_regions`](Self::with_max_regions) accepts.
     pub const MAX_REGIONS: usize = 1 << 20;
 
-    /// The services.
+    /// Returns the services.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::HostServices;
+    ///
+    /// let services = HostServices::builder(NoAudio).with_model_updates().build();
+    /// assert!(services.facts().model_updates());
+    /// ```
     #[must_use]
     pub fn build(self) -> HostServices {
         HostServices {
@@ -290,8 +420,8 @@ pub(crate) fn ptr<T>(raw: usize) -> *mut T {
 
 /// Runs a callback body against the controller a host ref names.
 ///
-/// A callback on a thread inside a realtime scope is refused first, before any lookup: the registry and the
-/// tables are locks, and no host callback the header allows runs on a render thread.
+/// A callback on a thread inside a realtime scope is refused first, before any lookup: the registry
+/// and the tables are locks, and no host callback the header allows runs on a render thread.
 pub(crate) fn with_state<R>(
     raw: usize,
     kind: Kind,
@@ -374,15 +504,16 @@ unsafe extern "C" fn create_audio_reader(
     )
 }
 
-/// Fills the channel buffers of a read with silence. The reader's ref says the channel count and the sample
-/// width, so this needs no lookup and serves a stale reader or a controller that is gone alike.
+/// Fills the channel buffers of a read with silence. The reader's ref says the channel count and
+/// the sample width, so this needs no lookup and serves a stale reader or a controller that is gone
+/// alike.
 ///
 /// Returns `false` when the length cannot be a buffer's: nothing is touched.
 ///
 /// # Safety
 ///
-/// `buffers` is null or has one pointer per channel of the reader's source, each null or room for `count`
-/// samples of the reader's width (the header's contract of `readAudioSamples`).
+/// `buffers` is null or has one pointer per channel of the reader's source, each null or room for
+/// `count` samples of the reader's width (the header's contract of `readAudioSamples`).
 unsafe fn fill_silence(
     reader: &ReaderRef,
     count: sys::ARASampleCount,
@@ -537,8 +668,8 @@ static AUDIO_ACCESS: sys::ARAAudioAccessControllerInterface =
 
 // ---- model updates ----
 
-/// Notes that a notification arrived, and where: outside `notifyModelUpdates` it is counted, and recorded
-/// all the same.
+/// Notes that a notification arrived, and where: outside `notifyModelUpdates` it is counted, and
+/// recorded all the same.
 fn note_update(state: &ControllerState) {
     if !state.in_notify.load(std::sync::atomic::Ordering::Acquire) {
         state.counters.model_updates_outside.add(1);
@@ -696,9 +827,9 @@ static MODEL_UPDATE_2_0: sys::ARAModelUpdateControllerInterface =
 static MODEL_UPDATE_2_3: sys::ARAModelUpdateControllerInterface =
     model_update_table("notifyDocumentDataChanged");
 
-/// The host instance for a controller whose registry slot is `key`: what the plug-in is given, and keeps a
-/// pointer to until the controller is destroyed. The optional interfaces that are absent are null, with a
-/// null host ref.
+/// The host instance for a controller whose registry slot is `key`: what the plug-in is given, and
+/// keeps a pointer to until the controller is destroyed. The optional interfaces that are absent
+/// are null, with a null host ref.
 pub(crate) fn host_instance(
     key: Handle,
     services: &HostServices,

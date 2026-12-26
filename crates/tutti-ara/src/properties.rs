@@ -22,9 +22,9 @@ fn ptr_or_null(name: &Option<CString>) -> sys::ARAUtf8String {
     name.as_ref().map_or(std::ptr::null(), |c| c.as_ptr())
 }
 
-/// The `ARAColor` of the app's color: `ARAInterface.h` says "values range from 0.0f to 1.0f" and names no color
-/// space, so the bindings pass the three components as given and do no color maths. A component outside that range
-/// or NaN is refused before the plug-in is reached.
+/// The `ARAColor` of the app's color: `ARAInterface.h` says "values range from 0.0f to 1.0f" and
+/// names no color space, so the bindings pass the three components as given and do no color maths.
+/// A component outside that range or NaN is refused before the plug-in is reached.
 fn color_c(call: &'static str, color: Option<Rgb<f32>>) -> Result<Option<sys::ARAColor>, Error> {
     color
         .map(|color| {
@@ -44,7 +44,21 @@ fn color_ptr(color: &Option<sys::ARAColor>) -> *const sys::ARAColor {
     color.as_ref().map_or(std::ptr::null(), std::ptr::from_ref)
 }
 
-/// The properties of the document (`ARADocumentProperties`).
+/// What the host says about the document.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::DocumentProperties;
+///
+/// let properties = DocumentProperties::new().with_name("demo song");
+/// ```
+///
+/// # Memory
+///
+/// This and the other properties types are borrowed for one call; the plug-in copies what it keeps.
+/// A name that is not set reaches it as null: a host that has none "should not make up a dummy
+/// name".
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -54,13 +68,15 @@ pub struct DocumentProperties<'a> {
 }
 
 impl<'a> DocumentProperties<'a> {
-    /// Properties with no name.
+    /// Creates properties with no name.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The document's name.
+    /// Sets the document's name.
+    ///
+    /// See [`DocumentProperties`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
@@ -73,6 +89,8 @@ impl<'a> DocumentProperties<'a> {
         f: impl FnOnce(&sys::ARADocumentProperties) -> R,
     ) -> Result<R, Error> {
         let name = c_name(call, self.name)?;
+        // Every properties struct gets the `structSize` of the part the binding writes, never
+        // `size_of`: all the fields of the generations it speaks.
         let raw = sys::ARADocumentProperties {
             structSize: sys::implemented_size::<sys::ARADocumentProperties>("name"),
             name: ptr_or_null(&name),
@@ -81,7 +99,19 @@ impl<'a> DocumentProperties<'a> {
     }
 }
 
-/// The properties of a musical context (`ARAMusicalContextProperties`).
+/// What the host says about a musical context: the song's tempo and bar grid.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::rgb::Rgb;
+/// use tutti_ara::MusicalContextProperties;
+///
+/// let properties = MusicalContextProperties::new()
+///     .with_name("Song")
+///     .with_order_index(0)
+///     .with_color(Rgb::new(0.2, 0.4, 0.8));
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -93,29 +123,41 @@ pub struct MusicalContextProperties<'a> {
 }
 
 impl<'a> MusicalContextProperties<'a> {
-    /// Properties with no name or color and order index 0.
+    /// Creates properties with no name or color and order index 0.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The context's name.
+    /// Sets the context's name.
+    ///
+    /// See [`MusicalContextProperties`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
         self
     }
 
-    /// The order the host shows the contexts in. The indices "can be arbitrary, but must increase strictly
-    /// monotonically" in that order: the app keeps them so, and the binding does not check them (it does not know
-    /// the order, and a renumbering may collide for a moment inside one edit cycle).
+    /// Sets where the host shows this context among the others.
+    ///
+    /// The indices "can be arbitrary, but must increase strictly monotonically" in the order shown.
+    /// Keeping them so is your task. This crate does not check them: a renumbering may collide for
+    /// a moment inside one edit cycle.
+    ///
+    /// See [`MusicalContextProperties`] for an example.
     #[must_use]
     pub fn with_order_index(mut self, order_index: i32) -> Self {
         self.order_index = order_index;
         self
     }
 
-    /// The context's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
+    /// Sets the context's color, each part in `0..=1`. ARA names no color space, and none is
+    /// converted.
+    ///
+    /// A part outside that range, or NaN, makes the call that takes the properties return
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput).
+    ///
+    /// See [`MusicalContextProperties`] for an example.
     #[must_use]
     pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
@@ -139,7 +181,18 @@ impl<'a> MusicalContextProperties<'a> {
     }
 }
 
-/// The properties of a region sequence (`ARARegionSequenceProperties`).
+/// What the host says about a region sequence: a track.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{MusicalContextId, RegionSequenceProperties};
+///
+/// // The "Vocals" track follows the tempo of context 1.
+/// let vocals = RegionSequenceProperties::new(MusicalContextId::new(1))
+///     .with_name("Vocals")
+///     .with_order_index(0);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -152,7 +205,10 @@ pub struct RegionSequenceProperties<'a> {
 }
 
 impl<'a> RegionSequenceProperties<'a> {
-    /// Properties of a sequence in `musical_context`, with no name or color and order index 0.
+    /// Creates the properties of a track in `musical_context`, with no name or color and order
+    /// index 0.
+    ///
+    /// See [`RegionSequenceProperties`] for an example.
     #[must_use]
     pub fn new(musical_context: MusicalContextId) -> Self {
         Self {
@@ -163,22 +219,35 @@ impl<'a> RegionSequenceProperties<'a> {
         }
     }
 
-    /// The sequence's name.
+    /// Sets the track's name.
+    ///
+    /// See [`RegionSequenceProperties`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
         self
     }
 
-    /// The order the host shows the sequences in; the indices must increase strictly monotonically in that order
-    /// (the app keeps them so, as for [`MusicalContextProperties::with_order_index`]).
+    /// Sets where the host shows this track among the others, as
+    /// [`MusicalContextProperties::with_order_index`] does for contexts.
+    ///
+    /// See [`RegionSequenceProperties`] for an example.
     #[must_use]
     pub fn with_order_index(mut self, order_index: i32) -> Self {
         self.order_index = order_index;
         self
     }
 
-    /// The sequence's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
+    /// Sets the track's color, as [`MusicalContextProperties::with_color`] does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::rgb::Rgb;
+    /// use tutti_ara::{MusicalContextId, RegionSequenceProperties};
+    ///
+    /// let red = RegionSequenceProperties::new(MusicalContextId::new(1)).with_color(Rgb::new(1.0, 0.0, 0.0));
+    /// ```
     #[must_use]
     pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
@@ -204,8 +273,8 @@ impl<'a> RegionSequenceProperties<'a> {
     }
 }
 
-/// An `AudioChannelLayout` that is only a tag: the tag, the bitmap and the number of descriptions, then the one
-/// description the C struct declares, which the number leaves out.
+/// An `AudioChannelLayout` that is only a tag: the tag, the bitmap and the number of descriptions,
+/// then the one description the C struct declares, which the number leaves out.
 type CoreAudioLayout = [u32; 8];
 
 fn core_audio_layout(
@@ -213,7 +282,8 @@ fn core_audio_layout(
     tag: u32,
     channel_count: i32,
 ) -> Result<CoreAudioLayout, Error> {
-    /// `kAudioChannelLayoutTag_UseChannelDescriptions` and `kAudioChannelLayoutTag_UseChannelBitmap`.
+    /// `kAudioChannelLayoutTag_UseChannelDescriptions` and
+    /// `kAudioChannelLayoutTag_UseChannelBitmap`.
     const ELSEWHERE: [u32; 2] = [0, 1 << 16];
     if ELSEWHERE.contains(&(tag & !0xffff)) {
         return Err(Error::invalid(
@@ -230,17 +300,37 @@ fn core_audio_layout(
     Ok([tag, 0, 0, 0, 0, 0, 0, 0])
 }
 
-/// The bytes of a CLAP ambisonic arrangement: `clap_ambisonic_config`, two `u32` (see [`ClapAmbisonic`]).
+/// The bytes of a CLAP ambisonic arrangement: `clap_ambisonic_config`, two `u32` (see
+/// [`ClapAmbisonic`](crate::ClapAmbisonic)).
 #[repr(C)]
 struct Ambisonic {
     ordering: u32,
     normalization: u32,
 }
 
-/// The properties of an audio source (`ARAAudioSourceProperties`).
+/// What the host says about an audio source: a recording, its length and its format.
 ///
-/// The sample count, sample rate and channel count may only change while access to the source is
-/// disabled.
+/// The length, sample rate and channel count may change only while access to the source's samples
+/// is disabled.
+///
+/// # Examples
+///
+/// A four second stereo take recorded at 48 kHz:
+///
+/// ```
+/// use tutti_ara::tutti_buffers::ChannelCount;
+/// use tutti_ara::tutti_units::{SampleRate, Samples};
+/// use tutti_ara::{AudioSourceProperties, PersistentId};
+///
+/// let take = AudioSourceProperties::new(
+///     PersistentId::try_from("vocal-take-1")?,
+///     Samples::new(4 * 48_000),
+///     SampleRate::HZ_48000,
+///     ChannelCount::STEREO,
+/// )
+/// .with_name("Vocal, take 1");
+/// # Ok::<(), tutti_ara::PersistentIdError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -257,22 +347,13 @@ pub struct AudioSourceProperties<'a> {
 }
 
 impl<'a> AudioSourceProperties<'a> {
-    /// Properties of a source of `channel_count` channels with no name and no channel arrangement
-    /// ([`ChannelArrangement::Undefined`]; [`with_channel_arrangement`](Self::with_channel_arrangement) says
-    /// one). The persistent id must be unique among the document's audio sources.
+    /// Creates the properties of a recording of `sample_count` samples in each of `channel_count`
+    /// channels.
     ///
-    /// ```
-    /// use tutti_ara::tutti_buffers::ChannelCount;
-    /// use tutti_ara::tutti_units::{SampleRate, Samples};
-    /// use tutti_ara::{AudioSourceProperties, ChannelArrangement, PersistentId};
+    /// It has no name and no [`ChannelArrangement`]. `persistent_id` must be unique among the
+    /// document's audio sources.
     ///
-    /// let id = PersistentId::try_from("kick")?;
-    /// let source = AudioSourceProperties::new(id, Samples::new(48_000), SampleRate::HZ_48000, ChannelCount::STEREO);
-    /// // A VST 3 speaker arrangement: left and right.
-    /// let arranged = source.clone().with_channel_arrangement(ChannelArrangement::Vst3(0b11));
-    /// assert_ne!(source, arranged);
-    /// # Ok::<(), tutti_ara::PersistentIdError>(())
-    /// ```
+    /// See [`AudioSourceProperties`] for an example.
     #[must_use]
     pub fn new(
         persistent_id: PersistentId<'a>,
@@ -291,21 +372,51 @@ impl<'a> AudioSourceProperties<'a> {
         }
     }
 
-    /// The speaker arrangement of the channels.
+    /// Says which speaker each channel is for.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_buffers::ChannelCount;
+    /// use tutti_ara::tutti_units::{SampleRate, Samples};
+    /// use tutti_ara::{AudioSourceProperties, ChannelArrangement, PersistentId};
+    ///
+    /// let id = PersistentId::try_from("kick")?;
+    /// let source = AudioSourceProperties::new(id, Samples::new(48_000), SampleRate::HZ_48000, ChannelCount::STEREO);
+    /// // A VST 3 speaker arrangement: left and right.
+    /// let arranged = source.clone().with_channel_arrangement(ChannelArrangement::Vst3(0b11));
+    /// assert_ne!(source, arranged);
+    /// # Ok::<(), tutti_ara::PersistentIdError>(())
+    /// ```
     #[must_use]
     pub fn with_channel_arrangement(mut self, arrangement: ChannelArrangement) -> Self {
         self.channel_arrangement = arrangement;
         self
     }
 
-    /// The source's name.
+    /// Sets the recording's name.
+    ///
+    /// See [`AudioSourceProperties`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
         self
     }
 
-    /// Whether the data has a resolution that 32 bit samples cannot hold: a hint the plug-in may ignore.
+    /// Says that the recording is finer than 32-bit samples can hold. The plug-in may ignore it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_buffers::ChannelCount;
+    /// use tutti_ara::tutti_units::{SampleRate, Samples};
+    /// use tutti_ara::{AudioSourceProperties, PersistentId};
+    ///
+    /// let id = PersistentId::try_from("master")?;
+    /// let source = AudioSourceProperties::new(id, Samples::new(48_000), SampleRate::HZ_48000, ChannelCount::STEREO)
+    ///     .with_merits_64_bit_samples(true);
+    /// # Ok::<(), tutti_ara::PersistentIdError>(())
+    /// ```
     #[must_use]
     pub fn with_merits_64_bit_samples(mut self, merits: bool) -> Self {
         self.merits_64_bit_samples = merits;
@@ -395,7 +506,17 @@ impl<'a> AudioSourceProperties<'a> {
     }
 }
 
-/// The properties of an audio modification (`ARAAudioModificationProperties`).
+/// What the host says about an audio modification: the plug-in's edits of one recording.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{AudioModificationProperties, PersistentId};
+///
+/// let tuned = AudioModificationProperties::new(PersistentId::try_from("vocal-take-1-tuned")?)
+///     .with_name("tuned");
+/// # Ok::<(), tutti_ara::PersistentIdError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -407,7 +528,10 @@ pub struct AudioModificationProperties<'a> {
 }
 
 impl<'a> AudioModificationProperties<'a> {
-    /// Properties with no name. The persistent id must be unique among the document's audio modifications.
+    /// Creates properties with no name. `persistent_id` must be unique among the document's
+    /// modifications.
+    ///
+    /// See [`AudioModificationProperties`] for an example.
     #[must_use]
     pub fn new(persistent_id: PersistentId<'a>) -> Self {
         Self {
@@ -416,7 +540,9 @@ impl<'a> AudioModificationProperties<'a> {
         }
     }
 
-    /// The modification's name.
+    /// Sets the modification's name.
+    ///
+    /// See [`AudioModificationProperties`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
@@ -442,10 +568,26 @@ impl<'a> AudioModificationProperties<'a> {
     }
 }
 
-/// The properties of a playback region (`ARAPlaybackRegionProperties`).
+/// Where part of a modification is heard: which part, on which track, and when.
 ///
-/// Without [`TransformationFlags::TIMESTRETCH`] the two durations must be equal. A duration of zero is
-/// passed through ("Plug-ins must deal with durationInModificationTime being 0.0").
+/// Without [`TransformationFlags::TIMESTRETCH`] the two durations must be equal. A duration of zero
+/// is passed on: "Plug-ins must deal with durationInModificationTime being 0.0".
+///
+/// # Examples
+///
+/// The first two seconds of the take, stretched to fill three seconds of the song:
+///
+/// ```
+/// use tutti_ara::tutti_units::Seconds;
+/// use tutti_ara::{PlaybackRegionProperties, RegionSequenceId, TimeRange, TransformationFlags};
+///
+/// let region = PlaybackRegionProperties::new(
+///     RegionSequenceId::new(1),
+///     TimeRange::new(Seconds::new(0.0), Seconds::new(2.0)), // in the recording
+///     TimeRange::new(Seconds::new(8.0), Seconds::new(3.0)), // in the song
+/// )
+/// .with_transformation(TransformationFlags::TIMESTRETCH);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -460,8 +602,12 @@ pub struct PlaybackRegionProperties<'a> {
 }
 
 impl<'a> PlaybackRegionProperties<'a> {
-    /// Properties of a region on `region_sequence` that plays `modification_time` of its modification at
-    /// `playback_time`, with no transformation, name or color.
+    /// Creates a region on the track `region_sequence` that plays `modification_time` of its
+    /// modification at `playback_time`.
+    ///
+    /// It has no transformation, name or color.
+    ///
+    /// See [`PlaybackRegionProperties`] for an example.
     #[must_use]
     pub fn new(
         region_sequence: RegionSequenceId,
@@ -478,28 +624,62 @@ impl<'a> PlaybackRegionProperties<'a> {
         }
     }
 
-    /// How the region's audio is transformed: a subset of the factory's supported flags.
+    /// Sets how the sound is transformed: a subset of the flags the factory supports.
+    ///
+    /// See [`PlaybackRegionProperties`] for an example.
     #[must_use]
     pub fn with_transformation(mut self, transformation: TransformationFlags) -> Self {
         self.transformation = transformation;
         self
     }
 
-    /// The region's name.
+    /// Sets the region's name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::Seconds;
+    /// use tutti_ara::{PlaybackRegionProperties, RegionSequenceId, TimeRange};
+    ///
+    /// let bar = Seconds::new(2.0);
+    /// let region = PlaybackRegionProperties::new(
+    ///     RegionSequenceId::new(1),
+    ///     TimeRange::new(Seconds::new(0.0), bar),
+    ///     TimeRange::new(Seconds::new(8.0), bar),
+    /// )
+    /// .with_name("chorus");
+    /// ```
     #[must_use]
     pub fn with_name(mut self, name: &'a str) -> Self {
         self.name = Some(name);
         self
     }
 
-    /// The region's color: three components in `0..=1`; ARA names no color space and the bindings do no color maths.
+    /// Sets the region's color, as [`MusicalContextProperties::with_color`] does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::rgb::Rgb;
+    /// use tutti_ara::tutti_units::Seconds;
+    /// use tutti_ara::{PlaybackRegionProperties, RegionSequenceId, TimeRange};
+    ///
+    /// let bar = Seconds::new(2.0);
+    /// let region = PlaybackRegionProperties::new(
+    ///     RegionSequenceId::new(1),
+    ///     TimeRange::new(Seconds::new(0.0), bar),
+    ///     TimeRange::new(Seconds::new(8.0), bar),
+    /// )
+    /// .with_color(Rgb::new(0.0, 1.0, 0.0));
+    /// ```
     #[must_use]
     pub fn with_color(mut self, color: Rgb<f32>) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// The rules the header states for a region's times and flags, checked before the plug-in is reached.
+    /// The rules the header states for a region's times and flags, checked before the plug-in is
+    /// reached.
     pub(crate) fn check(
         &self,
         call: &'static str,

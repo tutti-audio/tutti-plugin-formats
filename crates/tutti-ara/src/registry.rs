@@ -1,9 +1,10 @@
 //! The process-wide table of controller states, which a plug-in's callback finds its controller in.
 //!
-//! The five controller-level host refs a plug-in is given are **keys into this table**, never pointers: a
-//! late call after `destroyDocumentController` finds a dead generation and answers the C fallback instead of
-//! dereferencing freed memory. A lookup clones the `Arc` under the lock and releases the lock before anything
-//! else happens, so no lock is held across a call into the plug-in or the app.
+//! The five controller-level host refs a plug-in is given are **keys into this table**, never
+//! pointers: a late call after `destroyDocumentController` finds a dead generation and answers the
+//! C fallback instead of dereferencing freed memory. A lookup clones the `Arc` under the lock and
+//! releases the lock before anything else happens, so no lock stays taken across a call into the
+//! plug-in or the app.
 
 use std::sync::{Arc, LazyLock};
 
@@ -12,7 +13,8 @@ use tutti_rt_lock::Mutex;
 use crate::controller_state::ControllerState;
 use crate::table::{Handle, Kind, Slab};
 
-/// Built initialized: the plug-in's threads take it (never a realtime thread, which is refused first).
+/// Built initialized: the plug-in's threads take it (never a realtime thread, which is refused
+/// first).
 static REGISTRY: LazyLock<Mutex<Slab<Option<Arc<ControllerState>>>>> =
     LazyLock::new(|| Mutex::new_initialized(Slab::new()));
 

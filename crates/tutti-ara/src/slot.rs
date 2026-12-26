@@ -1,47 +1,48 @@
-//! A slot that lends one borrowed value to callbacks on other threads for the length of one operation, and
-//! takes it back without a lock.
+//! A slot that lends one borrowed value to callbacks on other threads for the length of one
+//! operation, and takes it back without a lock.
 //!
-//! An archive callback may come from any thread of the plug-in while `store` or `restore` runs, and the
-//! stream it reaches is borrowed from the app's stack. The slot's state is **one atomic word**,
+//! An archive callback may come from any thread of the plug-in while `store` or `restore` runs, and
+//! the stream it reaches is borrowed from the app's stack. The slot's state is **one atomic word**,
 //! `generation:24 | live:1 | in flight:31` (the generation sits above bit 32):
 //!
 //! * [`open`](Guarded::open) publishes the payload and sets `live` with a new generation.
-//! * [`enter`](Guarded::enter) (a callback) adds one to the in-flight count with `Acquire`, then looks at the
-//!   word it got back: a callback that finds the slot dead, or of another generation than the ref it was given,
-//!   gives its count back and refuses without touching the payload. A callback that finds it live holds the
-//!   payload until its [`Entry`] drops (a `Release` decrement).
-//! * [`close`](Guarded::close) clears `live` and bumps the generation in one read-modify-write, so every
-//!   callback that has not entered refuses from then on and a stashed ref is dead at once. It then **yields
-//!   until the in-flight count is zero** (an `Acquire` load that pairs with each `Entry`'s `Release`
-//!   decrement), and leaves the payload pointer where it is: only a callback that enters a live slot reads it,
-//!   and `open` replaces it first. The wait is bounded by one callback's use of the payload
-//!   on a thread that has already entered, takes no lock, and is the one thing that keeps the borrowed value
-//!   alive for it.
+//! * [`enter`](Guarded::enter) (a callback) adds one to the in-flight count with `Acquire`, then
+//!   looks at the word it got back: a callback that finds the slot dead, or of another generation
+//!   than the ref it was given, gives its count back and refuses without touching the payload. A
+//!   callback that finds it live holds the payload until its [`Entry`] drops (a `Release`
+//!   decrement).
+//! * [`close`](Guarded::close) clears `live` and bumps the generation in one read-modify-write, so
+//!   every callback that has not entered refuses from then on and a stashed ref is dead at once. It
+//!   then **yields until the in-flight count is zero** (an `Acquire` load that pairs with each
+//!   `Entry`'s `Release` decrement), and leaves the payload pointer where it is: only a callback
+//!   that enters a live slot reads it, and `open` replaces it first. The wait is bounded by one
+//!   callback's use of the payload on a thread that has already entered, takes no lock, and is the
+//!   one thing that keeps the borrowed value alive for it.
 //!
-//! One word makes "entered before the close" and "refused after it" a total order: a callback's increment
-//! lands before the closing read-modify-write (and the close waits for it) or after it (and the callback sees
-//! `live` clear).
+//! One word makes "entered before the close" and "refused after it" a total order: a callback's
+//! increment lands before the closing read-modify-write (and the close waits for it) or after it
+//! (and the callback sees `live` clear).
 //!
 //! # The loom model
 //!
-//! `loom_a_callback_never_outlives_the_close` starts two callbacks before `open` (naming generation 1), then
-//! opens, closes, and writes the lent cell as the lender. It catches, each reported by loom as a race on the
-//! lent cell or on the payload pointer:
+//! `loom_a_callback_never_outlives_the_close` starts two callbacks before `open` (naming generation
+//! 1), then opens, closes, and writes the lent cell as the lender. It catches, each reported by
+//! loom as a race on the lent cell or on the payload pointer:
 //!
-//! * `Entry`'s decrement weakened from `Release`, or the wait's load from `Acquire`: the lender takes the
-//!   payload while a callback's last read of it is not ordered before that.
-//! * `open`'s `Release` or `enter`'s `Acquire` weakened: a callback that finds the slot live reads the payload
-//!   pointer unordered after `open` wrote it.
-//! * A close that does not wait, or an `enter` that is not one read-modify-write on the word: a callback is
-//!   inside while the lender writes.
+//! * `Entry`'s decrement weakened from `Release`, or the wait's load from `Acquire`: the lender
+//!   takes the payload while a callback's last read of it is not ordered before that.
+//! * `open`'s `Release` or `enter`'s `Acquire` weakened: a callback that finds the slot live reads
+//!   the payload pointer unordered after `open` wrote it.
+//! * A close that does not wait, or an `enter` that is not one read-modify-write on the word: a
+//!   callback is inside while the lender writes.
 //!
-//! `loom_a_stashed_ref_is_dead_after_the_close` covers the generation only: a ref of a closed operation is
-//! refused, also once the next operation is open. It does not exercise the publish.
+//! `loom_a_stashed_ref_is_dead_after_the_close` covers the generation only: a ref of a closed
+//! operation is refused, also once the next operation is open. It does not exercise the publish.
 //!
-//! The model's callbacks read the lent cell and never write it: two entered callbacks (A enters, B enters, A
-//! writes, B writes) share the payload by `&T`, which the slot allows. The unit test
-//! `the_close_waits_for_a_callback_that_is_inside` releases the callback once `live` is observed clear, which is
-//! after the closing read-modify-write and while the callback's count is still held.
+//! The model's callbacks read the lent cell and never write it: two entered callbacks (A enters, B
+//! enters, A writes, B writes) share the payload by `&T`, which the slot allows. The unit test
+//! `the_close_waits_for_a_callback_that_is_inside` releases the callback once `live` is observed
+//! clear, which is after the closing read-modify-write and while the callback's count is still up.
 
 #[cfg(loom)]
 use loom::sync::atomic::{AtomicU64, Ordering};
@@ -121,8 +122,8 @@ impl<T: ?Sized> Guarded<T> {
     ///
     /// # Safety
     ///
-    /// The slot is closed (no operation is open), and `payload` stays valid until [`close`](Self::close)
-    /// returns.
+    /// The slot is closed (no operation is open), and `payload` stays valid until
+    /// [`close`](Self::close) returns.
     pub(crate) unsafe fn open(&self, payload: *const T) -> u32 {
         // No callback is entered (the slot is closed), so the write is not shared.
         self.payload.with_mut(|cell| {
@@ -158,10 +159,11 @@ impl<T: ?Sized> Guarded<T> {
         }
     }
 
-    /// Ends the operation: every callback that has not entered refuses from now on; waits (by yielding) for the
-    /// ones that have. Returns whether any was inside when the slot closed (a refused stale callback's count,
-    /// held for the length of one failed `enter`, can make it `true` once more than the callbacks that really
-    /// were inside: it is a count the app reads, not a proof).
+    /// Ends the operation: every callback that has not entered refuses from now on; waits (by
+    /// yielding) for the ones that have. Returns whether any was inside when the slot closed (a
+    /// refused stale callback's count, up for the length of one failed `enter`, can make it
+    /// `true` once more than the callbacks that really were inside: it is a count the app reads,
+    /// not a proof).
     pub(crate) fn close(&self) -> bool {
         let mut word = self.state.load(Ordering::Relaxed);
         let closed = loop {
@@ -275,7 +277,7 @@ mod tests {
                 );
             });
             // Release the callback only once the close has cleared `live` (its read-modify-write is done, the
-            // callback's count is still held): otherwise the callback could leave before the close began, and
+            // callback's count is still up): otherwise the callback could leave before the close began, and
             // `close` would rightly report that nobody was inside.
             while slot.state.load(Ordering::Acquire) & LIVE != 0 {
                 std::thread::yield_now();
@@ -293,8 +295,9 @@ mod tests {
 
     use super::*;
 
-    /// What the model lends: a cell the entered callbacks only read (they share the payload by `&T`, so they may
-    /// run together) and the lender writes only after the close, never both at once.
+    /// What the model lends: a cell the entered callbacks only read (they share the payload by
+    /// `&T`, so they may run together) and the lender writes only after the close, never both at
+    /// once.
     struct Lent {
         data: UnsafeCell<u32>,
     }
@@ -316,12 +319,13 @@ mod tests {
         }
     }
 
-    /// Two callbacks race the open and the close: each is either inside (and the close waits, so its read is ordered before
-    /// the lender's write) or refused. Loom reports a race if a read is not ordered before the write, i.e. if
-    /// the close returned while a callback was inside, or a callback entered after the close saw zero.
+    /// Two callbacks race the open and the close: each is either inside (and the close waits, so
+    /// its read is ordered before the lender's write) or refused. Loom reports a race if a read is
+    /// not ordered before the write, i.e. if the close returned while a callback was inside, or a
+    /// callback entered after the close saw zero.
     ///
-    /// The callbacks read the cell: two entered callbacks share the payload by `&T`, so a model that had them
-    /// write together would race by the slot's own rules.
+    /// The callbacks read the cell: two entered callbacks share the payload by `&T`, so a model
+    /// that had them write together would race by the slot's own rules.
     #[test]
     fn loom_a_callback_never_outlives_the_close() {
         loom::model(|| {
@@ -355,7 +359,8 @@ mod tests {
         });
     }
 
-    /// A ref of a closed slot is refused whatever the threads do, and the next operation's generation refuses it.
+    /// A ref of a closed slot is refused whatever the threads do, and the next operation's
+    /// generation refuses it.
     #[test]
     fn loom_a_stashed_ref_is_dead_after_the_close() {
         loom::model(|| {

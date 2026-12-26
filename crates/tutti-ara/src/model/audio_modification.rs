@@ -11,12 +11,29 @@ use crate::value::{AudioModificationId, AudioSourceId};
 use tutti_ara_sys as sys;
 
 impl Edit<'_> {
-    /// `createAudioModification` of `source`.
+    /// Adds an audio modification: a place for the plug-in's edits of `source`.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown source, [`InvalidInput`](crate::ErrorKind::InvalidInput) for
-    /// an id or persistent id the controller holds or a deactivated source.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown source,
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id or persistent id the controller
+    /// holds or a source set aside for undo, and [`Malformed`](crate::ErrorKind::Malformed) if the
+    /// plug-in returns a null or `-1` ref.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// # edit.create_audio_source(TAKE, &take_properties())?;
+    /// let properties = AudioModificationProperties::new(PersistentId::new("vocal-take-1-tuned").unwrap());
+    /// edit.create_audio_modification(TUNED, TAKE, &properties)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn create_audio_modification(
         &mut self,
@@ -39,12 +56,28 @@ impl Edit<'_> {
         finish_modification(state, CALL, handle, source, &persistent, created)
     }
 
-    /// `cloneAudioModification`: a new modification of the same source, starting from `from`'s state.
+    /// Adds a modification that starts as a copy of `from`: same recording, same edits so far.
+    ///
+    /// Use it when the user wants to edit one use of a recording without changing the others.
     ///
     /// # Errors
     ///
-    /// As [`create_audio_modification`](Self::create_audio_modification), [`NotFound`](crate::ErrorKind::NotFound)
-    /// for an unknown `from`.
+    /// As [`create_audio_modification`](Self::create_audio_modification), and
+    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown `from`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// let harmony = AudioModificationProperties::new(PersistentId::new("vocal-take-1-harmony").unwrap());
+    /// edit.clone_modification(TUNED, AudioModificationId::new(2), &harmony)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn clone_modification(
         &mut self,
@@ -80,12 +113,27 @@ impl Edit<'_> {
         finish_modification(state, CALL, handle, source, &persistent, created)
     }
 
-    /// `updateAudioModificationProperties`.
+    /// Changes a modification's name or persistent id.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`InvalidInput`](crate::ErrorKind::InvalidInput) for a
-    /// persistent id another modification has or a deactivated modification.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a persistent id another modification
+    /// has or a modification set aside for undo.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// let id = PersistentId::new("vocal-take-1-tuned").unwrap();
+    /// edit.update_audio_modification(TUNED, &AudioModificationProperties::new(id).with_name("tuned"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_audio_modification(
         &mut self,
@@ -137,13 +185,18 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `deactivateAudioModificationForUndoHistory`. Changing nothing is not a call.
+    /// Sets a modification aside for your undo history, or brings it back
+    /// (`deactivateAudioModificationForUndoHistory`).
+    ///
+    /// See [`set_audio_source_deactivated`](Self::set_audio_source_deactivated), which has an
+    /// example. Setting the value it has already does nothing.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) when deactivating a
-    /// modification that has playback regions (destroy them first),
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) when activating one whose source is deactivated.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id,
+    /// [`Busy`](crate::ErrorKind::Busy) when deactivating one that has playback regions, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) when bringing back one whose source is
+    /// deactivated.
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn set_audio_modification_deactivated(
         &mut self,
@@ -208,12 +261,27 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `destroyAudioModification`.
+    /// Removes a modification, and the plug-in's edits in it.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) while a playback region
-    /// refers to the modification.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`Busy`](crate::ErrorKind::Busy) while a playback region plays it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The chorus uses it, so that goes first.
+    /// edit.destroy_playback_region(CHORUS)?;
+    /// edit.destroy_audio_modification(TUNED)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_audio_modification(&mut self, id: AudioModificationId) -> Result<(), Error> {
         const CALL: &str = "destroy an audio modification";

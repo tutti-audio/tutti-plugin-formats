@@ -1,5 +1,6 @@
-//! Every value an app can send between processes reads back as it was, and bytes that would make an invalid value
-//! are refused. The bytes are `postcard`'s, a format that names no field and can lend a string.
+//! Every value an app can send between processes reads back as it was, and bytes that would make an
+//! invalid value are refused. The bytes are `postcard`'s, a format that names no field and can lend
+//! a string.
 
 use std::fmt::Debug;
 use tutti_buffers::ChannelCount;

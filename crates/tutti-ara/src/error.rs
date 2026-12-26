@@ -5,7 +5,25 @@ use std::fmt;
 use crate::controller::DocumentController;
 use crate::host::HostServices;
 
-/// What kind of failure an [`Error`] is, in the style of [`std::io::ErrorKind`].
+/// What sort of failure an [`Error`] is, to match on, as with [`std::io::ErrorKind`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{Error, ErrorKind};
+///
+/// fn advice(error: &Error) -> &'static str {
+///     match error.kind() {
+///         ErrorKind::Busy => "finish what is open, then try again",
+///         ErrorKind::NotFound | ErrorKind::InvalidInput => "a bug in this application",
+///         ErrorKind::Malformed | ErrorKind::Panicked => "a bug in the plug-in",
+///         _ => "tell the user",
+///     }
+/// }
+/// assert_eq!(ErrorKind::NotFound.to_string(), "not found");
+/// let error = Error::new(ErrorKind::Busy, "save the song: an edit is open");
+/// assert_eq!(advice(&error), "finish what is open, then try again");
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -14,28 +32,30 @@ pub enum ErrorKind {
     Refused,
     /// The handle belongs to a controller, a kept value or an initialization that has ended.
     Gone,
-    /// The call would break a lifetime rule of the header's: the object has dependents, a kept value
-    /// still holds the controller, or an edit cycle or a content reader is open (a forgotten guard).
+    /// The call would break a lifetime rule of the header's: the object has dependents, a kept
+    /// value still holds the controller, or an edit cycle or a content reader is open (a forgotten
+    /// guard).
     Busy,
-    /// An argument breaks a rule ARA or this crate states: a duplicate id, a range, a NUL in a string, a
-    /// value the plug-in said it does not support.
+    /// An argument breaks a rule ARA or this crate states: a duplicate id, a range, a NUL in a
+    /// string, a value the plug-in said it does not support.
     InvalidInput,
-    /// No generation both sides speak: the plug-in's range and the generations the binding speaks (up to the
-    /// one asked for) share none. A second initialization of a factory that picks another generation than the
-    /// live one is [`InvalidInput`](Self::InvalidInput).
+    /// The plug-in and this crate share no version of ARA up to the one asked for.
+    ///
+    /// A second initialization of a factory at another version than the live one is
+    /// [`InvalidInput`](Self::InvalidInput) instead.
     Incompatible,
     /// The call names an id the controller does not hold.
     NotFound,
-    /// The plug-in does not offer what the call builds on: a flag outside its supported set, a callback the
-    /// header lets it omit.
+    /// The plug-in does not offer what the call builds on: a flag outside its supported set, a
+    /// callback the header lets it omit.
     Unsupported,
-    /// The plug-in broke a rule of ARA's ABI or of a header: a `structSize` below the minimum, a null
-    /// callback the header makes mandatory, a null or `-1` ref from a `create` call, a string that is not
-    /// UTF-8, an enum value the header does not list.
+    /// The plug-in broke a rule of ARA's ABI or of a header: a `structSize` below the minimum, a
+    /// null callback the header makes mandatory, a null or `-1` ref from a `create` call, a string
+    /// that is not UTF-8, an enum value the header does not list.
     Malformed,
     /// A panic was caught: the plug-in's call or the app's callback. It is counted in `panics`; the
-    /// binding's own state is intact and the controller stays usable (what the plug-in made of the call is its
-    /// own).
+    /// binding's own state is intact and the controller stays usable (what the plug-in made of the
+    /// call is its own).
     Panicked,
     /// A real I/O failure of an archive stream.
     Io,
@@ -157,12 +177,43 @@ mod wire {
     }
 }
 
-/// A refused ARA call: what kind, why, and the cause underneath when there is one.
+/// The error of an ARA call: what sort it was, why, and the cause underneath if there is one.
 ///
-/// `Display` is the [reason](Self::reason). It is `Send + Sync`.
+/// `Display` prints the [reason](Self::reason) and leaves the cause out. It is `Send + Sync`.
 ///
-/// With the `serde` feature it is written as its kind, its reason and the text of its causes; read back, the
-/// cause is that text and no longer the type it was.
+/// # Which calls are refused
+///
+/// The crate checks the ARA rules itself and refuses a call **before** the plug-in sees it: with
+/// [`InvalidInput`](ErrorKind::InvalidInput) (a duplicate id, a forbidden argument) or
+/// [`Busy`](ErrorKind::Busy) (destroying an object others depend on, a call during an edit cycle).
+/// [`Malformed`](ErrorKind::Malformed) is the plug-in's fault. ARA's editing calls return nothing,
+/// so [`Refused`](ErrorKind::Refused) comes only from the calls in which a plug-in can answer no.
+///
+/// With the `serde` feature an error is written as its kind, its reason and the text of its causes.
+/// Read back, the cause is that text and no longer its original type.
+///
+/// # Examples
+///
+/// Matching on the kind, and leaving the text for people:
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::ErrorKind;
+///
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// let mut edit = controller.edit()?;
+/// // The "Vocals" track still has a region on it.
+/// let error = edit.destroy_region_sequence(VOCALS).unwrap_err();
+/// match error.kind() {
+///     ErrorKind::Busy => println!("remove what depends on it first: {error}"),
+///     other => panic!("unexpected {other}"),
+/// }
+/// # assert_eq!(error.kind(), ErrorKind::Busy);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Error {
@@ -172,8 +223,20 @@ pub struct Error {
 }
 
 impl Error {
-    /// An error of `kind` that says `reason`, with no cause: for an app that refuses on this crate's behalf, such
-    /// as one that forwards the calls to another process.
+    /// Creates an error with this kind and reason, and no cause.
+    ///
+    /// For an application that refuses on this crate's behalf, such as one that passes the calls to
+    /// another process.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::{Error, ErrorKind};
+    ///
+    /// let error = Error::new(ErrorKind::Gone, "the plug-in process has exited");
+    /// assert_eq!(error.kind(), ErrorKind::Gone);
+    /// assert_eq!(error.to_string(), "the plug-in process has exited");
+    /// ```
     #[must_use]
     pub fn new(kind: ErrorKind, reason: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -215,14 +278,15 @@ impl Error {
         Self::in_call(ErrorKind::InvalidInput, call, what)
     }
 
-    /// What kind of failure it was.
+    /// Returns what sort of failure it was.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
 
-    /// The whole text `Display` prints, in the form `"<call>: <what happened>"`. The text is for people:
-    /// match on [`kind`](Self::kind) to decide what to do.
+    /// Returns the text `Display` prints, usually `"<call>: <what happened>"`.
+    ///
+    /// The text is for people. Match on [`kind`](Self::kind) to decide what to do.
     #[must_use]
     pub fn reason(&self) -> &str {
         &self.reason
@@ -243,30 +307,55 @@ impl StdError for Error {
     }
 }
 
-/// [`Initialized::create_controller`](crate::Initialized::create_controller) did not create a controller:
-/// the plug-in returned null, or the arguments were refused. It gives the [`HostServices`] back.
+/// The error of [`Initialized::create_controller`](crate::Initialized::create_controller), which
+/// gives the [`HostServices`] back.
 ///
-/// `Display` says what did not happen and the cause is the [source](StdError::source), as
-/// [`std::io::IntoInnerError`] does.
+/// The plug-in returned no controller, or the arguments were refused. `Display` says what did not
+/// happen, and the cause is the [source](StdError::source), as with [`std::io::IntoInnerError`].
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{DocumentProperties, ErrorKind, HostServices};
+///
+/// # let main = main_thread();
+/// let services = HostServices::builder(NoAudio).build();
+/// // A name with a NUL cannot be passed to C.
+/// let properties = DocumentProperties::new().with_name("bad\0name");
+/// let failed = initialized(main).create_controller(main, services, &properties).unwrap_err();
+/// assert_eq!(failed.error().kind(), ErrorKind::InvalidInput);
+///
+/// // The services come back, to try again with.
+/// let (services, _cause) = failed.into_parts();
+/// initialized(main).create_controller(main, services, &DocumentProperties::new())?;
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 pub struct CreateError {
     pub(crate) services: HostServices,
     pub(crate) error: Error,
 }
 
 impl CreateError {
-    /// The services the call was given.
+    /// Returns the services the call was given.
+    ///
+    /// See [`CreateError`] for an example.
     #[must_use]
     pub fn into_inner(self) -> HostServices {
         self.services
     }
 
-    /// The services and the cause.
+    /// Returns the services and the cause.
+    ///
+    /// See [`CreateError`] for an example.
     #[must_use]
     pub fn into_parts(self) -> (HostServices, Error) {
         (self.services, self.error)
     }
 
-    /// The cause.
+    /// Returns the cause.
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
@@ -299,28 +388,55 @@ impl StdError for CreateError {
     }
 }
 
-/// A `close` that did not close: the value is given back, with the cause ([`ErrorKind::Busy`] while something
-/// still holds it). [`DocumentController::close`] gives back the controller, and
-/// [`Initialized::close`](crate::Initialized::close) the initialization. `?` turns it into the cause.
+/// The error of a `close` that did not close: it gives back what is still open, and says why.
+///
+/// [`DocumentController::close`] gives back the controller, and
+/// [`Initialized::close`](crate::Initialized::close) the initialization. The cause is
+/// [`ErrorKind::Busy`] while something still holds it. `?` turns a `CloseError` into that cause.
+///
+/// See [`Initialized::close`](crate::Initialized::close) for an example.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::ErrorKind;
+///
+/// # let main = main_thread();
+/// let controller = empty(main);
+/// match controller.close(main) {
+///     Ok(counts) => assert_eq!(counts.panics, 0),
+///     Err(still_open) => {
+///         assert_eq!(still_open.error().kind(), ErrorKind::Busy);
+///         let _controller = still_open.into_inner();
+///     }
+/// }
+/// ```
 pub struct CloseError<T = DocumentController> {
     pub(crate) inner: T,
     pub(crate) error: Error,
 }
 
 impl<T> CloseError<T> {
-    /// What was not closed, still open.
+    /// Returns what was not closed, still open.
+    ///
+    /// See [`Initialized::close`](crate::Initialized::close) for an example.
     #[must_use]
     pub fn into_inner(self) -> T {
         self.inner
     }
 
-    /// What was not closed, and the cause.
+    /// Returns what was not closed, and the cause.
+    ///
+    /// See [`Initialized::close`](crate::Initialized::close) for an example.
     #[must_use]
     pub fn into_parts(self) -> (T, Error) {
         (self.inner, self.error)
     }
 
-    /// The cause.
+    /// Returns the cause.
     #[must_use]
     pub fn error(&self) -> &Error {
         &self.error
@@ -353,7 +469,9 @@ impl<T> StdError for CloseError<T> {
     }
 }
 
-/// A number this crate knows no meaning of, from a `TryFrom` of one of the ARA header's enums.
+/// The error for a number that stands for nothing in one of the ARA header's lists.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_ara::ContentGrade;

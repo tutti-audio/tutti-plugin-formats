@@ -17,31 +17,51 @@ use crate::factory::Companion;
 use crate::table::Handle;
 
 bitflags::bitflags! {
-    /// The roles a plug-in instance may be assigned (`ARAPlugInInstanceRoleFlags`).
+    /// What a plug-in instance is for (`ARAPlugInInstanceRoleFlags`).
     ///
-    /// A bind names two sets: the **known** roles ("all roles that the host considered in its implementation
-    /// and will explicitly assign to some plug-in instance(s)") and the **assigned** ones, those of this
-    /// instance. There is no default for `known`: claiming a role the app never assigns makes a plug-in withhold
-    /// the interface of a role that is not assigned.
+    /// One plug-in can be loaded several times over one document. An instance may play some of the
+    /// regions, help its editor window preview them, and show that window. A *bind* says which of
+    /// these an instance does, with two sets: the **known** roles ("all roles that the host
+    /// considered in its implementation and will explicitly assign to some plug-in instance(s)")
+    /// and the **assigned** ones, those of this instance.
     ///
-    /// The plug-in enables an interface when its role is not known or is assigned. The binding therefore
-    /// refuses ([`Malformed`](ErrorKind::Malformed)) an assigned role whose interface is null, and a known role
-    /// that is not assigned whose interface is not null; an interface of a role the app did not call known is
-    /// accepted and unused.
+    /// There is no default for `known`: claiming a role your application never assigns makes a
+    /// plug-in withhold the interface of a role that is not assigned.
+    ///
+    /// # Examples
+    ///
+    /// An application with no editor preview, which gives its one instance playback and the window:
+    ///
+    /// ```
+    /// use tutti_ara::Roles;
+    ///
+    /// let known = Roles::PLAYBACK_RENDERER | Roles::EDITOR_VIEW;
+    /// let assigned = known;
+    /// assert!(known.contains(assigned));
+    /// assert!(!assigned.contains(Roles::EDITOR_RENDERER));
+    /// ```
+    ///
+    /// # What is checked
+    ///
+    /// The plug-in enables an interface when its role is not known or is assigned. The bind
+    /// therefore refuses ([`Malformed`](ErrorKind::Malformed)) an assigned role whose interface is
+    /// null, and a known role that is not assigned whose interface is not null. An interface of a
+    /// role you did not call known is accepted and unused.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct Roles: i32 {
         /// Renders the playback regions it is given (`kARAPlaybackRendererRole`).
         const PLAYBACK_RENDERER = 1 << 0;
-        /// Renders for the plug-in's editor, which may show regions or whole sequences (`kARAEditorRendererRole`).
+        /// Renders for the plug-in's editor, which may show regions or whole sequences
+        /// (`kARAEditorRendererRole`).
         const EDITOR_RENDERER = 1 << 1;
         /// The plug-in's editor view, told what is selected (`kARAEditorViewRole`).
         const EDITOR_VIEW = 1 << 2;
     }
 }
 
-/// The interfaces and refs the plug-in gave for an instance: a copy of each interface table, of the part its
-/// `structSize` covers.
+/// The interfaces and refs the plug-in gave for an instance: a copy of each interface table, of the
+/// part its `structSize` covers.
 struct Extension {
     playback: Option<(usize, sys::ARAPlaybackRendererInterface)>,
     editor_renderer: Option<(usize, sys::ARAEditorRendererInterface)>,
@@ -56,10 +76,10 @@ struct Memberships {
     editor_sequences: Vec<Handle>,
 }
 
-/// The kept value a plug-in instance keeps: a hold on the controller, the instance's interfaces and the
-/// regions and sequences it names. Dropping it (the glue's format crate does, with the plug-in) clears the
-/// memberships and releases the hold. A plug-in that lives on, as an Audio Unit does for a moment, has them taken off
-/// it first (`Instance::take_from_renderers`).
+/// The kept value a plug-in instance keeps: a hold on the controller, the instance's interfaces and
+/// the regions and sequences it names. Dropping it (the glue's format crate does, with the plug-in)
+/// clears the memberships and releases the hold. A plug-in that lives on, as an Audio Unit does for
+/// a moment, has them taken off it first (`Instance::take_from_renderers`).
 pub(crate) struct Instance {
     state: Arc<ControllerState>,
     /// The hold on the controller was given back.
@@ -108,10 +128,11 @@ impl Instance {
     }
 }
 
-/// A bind in progress, made by the glue before it calls the plug-in: the checks that need no plug-in are done and
-/// the controller is held. The glue stores [`value`](Self::value) in the plug-in (which refuses a plug-in that has
-/// been used), calls the plug-in's bind with [`controller_ref`](Self::controller_ref), and gives
-/// the extension instance it answered to [`finish`](Self::finish).
+/// A bind in progress, made by the glue before it calls the plug-in: the checks that need no
+/// plug-in are done and the controller is kept. The glue stores [`value`](Self::value) in the
+/// plug-in (which refuses a plug-in that has been used), calls the plug-in's bind with
+/// [`controller_ref`](Self::controller_ref), and gives the extension instance it answered to
+/// [`finish`](Self::finish).
 pub(crate) struct Bind {
     instance: Arc<Instance>,
     companion: Companion,
@@ -122,8 +143,9 @@ pub(crate) struct Bind {
 impl Bind {
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for `assigned` that is not inside `known` and for a
-    /// controller made for the other companion API, [`Gone`](ErrorKind::Gone) for a closing controller.
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for `assigned` that is not inside `known` and for
+    /// a controller made for the other companion API, [`Gone`](ErrorKind::Gone) for a closing
+    /// controller.
     pub(crate) fn new(
         document: &DocumentController,
         companion: Companion,
@@ -199,8 +221,8 @@ impl Bind {
         self.instance.release_hold();
     }
 
-    /// Reads the plug-in's answer and gives the handle. On an error the hold on the controller is given back
-    /// at once (the value the plug-in keeps then holds nothing).
+    /// Reads the plug-in's answer and gives the handle. On an error the hold on the controller is
+    /// given back at once (the value the plug-in keeps then holds nothing).
     pub(crate) fn finish(
         self,
         known: Roles,
@@ -401,20 +423,44 @@ unsafe fn read_editor_view(
     Ok((to_raw({ instance.editorViewRef }), table))
 }
 
-/// The role interfaces of a plug-in instance bound to a [`DocumentController`], made by the `bind` of the
-/// `clap`, `vst3` or `au` module (each behind its feature).
+/// The ARA side of one plug-in instance, once it is bound to a [`DocumentController`].
 ///
-/// It is `!Send` (the views call the plug-in on the controller's thread) and holds the instance weakly: once the
-/// plug-in instance is destroyed (its format crate drops the kept value) every role call answers
-/// [`Gone`](ErrorKind::Gone). The controller cannot be closed while the instance lives.
+/// It is how you say which parts of the document the instance works on, one view per [role](Roles).
+/// The `bind` of the `clap`, `vst3` or `au` module makes it (each behind its feature).
 ///
-/// It records which plug-in it was made for, the companion API included: the `playback_renderer` functions
-/// refuse any other.
+/// It is `!Send` (the views call the plug-in on the controller's thread) and holds the instance
+/// weakly: once the plug-in instance is destroyed (its format crate drops the kept value) every
+/// role call answers [`Gone`](ErrorKind::Gone). The controller cannot be closed while the instance
+/// lives.
+///
+/// It records which plug-in it was made for, the companion API included: the `playback_renderer`
+/// functions refuse any other.
+///
+/// Destroying the plug-in clears what the instance was given, so "the host is not required to
+/// remove the playback regions before destroying the plug-in" (`ARAInterface.h` line 3498). Until
+/// then, a region or sequence it was given cannot be destroyed ([`Busy`](ErrorKind::Busy)) before
+/// it is removed again.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::{Error, ExtensionInstance, PlaybackRegionId, ViewSelection};
+///
+/// fn show(bound: &mut ExtensionInstance, chorus: PlaybackRegionId) -> Result<(), Error> {
+///     if let Some(mut preview) = bound.editor_renderer() {
+///         preview.add_region(chorus)?;
+///     }
+///     if let Some(mut view) = bound.editor_view() {
+///         view.notify_selection(&ViewSelection::new().with_regions([chorus]))?;
+///     }
+///     Ok(())
+/// }
+/// ```
 pub struct ExtensionInstance {
     instance: Weak<Instance>,
     assigned: Roles,
-    /// The companion API of the plug-in, and its format crate's instance id: the format crates number their
-    /// instances alike, so the id names a plug-in only within its companion API.
+    /// The companion API of the plug-in, and its format crate's instance id: the format crates
+    /// number their instances alike, so the id names a plug-in only within its companion API.
     companion: Companion,
     plugin: u64,
     /// The bind went through VST 3's deprecated entry point.
@@ -433,7 +479,17 @@ impl std::fmt::Debug for ExtensionInstance {
 }
 
 impl ExtensionInstance {
-    /// The roles this instance was assigned.
+    /// Returns the roles this instance was assigned.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_ara::{ExtensionInstance, Roles};
+    ///
+    /// fn has_window(bound: &ExtensionInstance) -> bool {
+    ///     bound.assigned().contains(Roles::EDITOR_VIEW)
+    /// }
+    /// ```
     #[must_use]
     pub fn assigned(&self) -> Roles {
         self.assigned
@@ -445,14 +501,18 @@ impl ExtensionInstance {
         self.companion
     }
 
-    /// The editor renderer, `None` when the role was not assigned. May be used while the plug-in is active.
+    /// Returns the editor renderer view, `None` when the role was not assigned.
+    ///
+    /// It may be used while the plug-in is active. See [`ExtensionInstance`] for an example.
     pub fn editor_renderer(&mut self) -> Option<EditorRenderer<'_>> {
         self.assigned
             .contains(Roles::EDITOR_RENDERER)
             .then_some(EditorRenderer { bound: self })
     }
 
-    /// The editor view, `None` when the role was not assigned.
+    /// Returns the editor view, `None` when the role was not assigned.
+    ///
+    /// See [`ExtensionInstance`] for an example.
     pub fn editor_view(&mut self) -> Option<EditorView<'_>> {
         self.assigned
             .contains(Roles::EDITOR_VIEW)
@@ -472,8 +532,8 @@ impl ExtensionInstance {
     }
 }
 
-/// Checks that the factory a plug-in instance gave is the one the controller was made from: "must be equal"
-/// (`ARACLAP.h` line 79, `ARAVST3.h` line 111).
+/// Checks that the factory a plug-in instance gave is the one the controller was made from: "must
+/// be equal" (`ARACLAP.h` line 79, `ARAVST3.h` line 111).
 ///
 /// # Safety
 ///

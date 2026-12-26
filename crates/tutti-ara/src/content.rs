@@ -16,7 +16,16 @@ use crate::value::{
     PlaybackTime,
 };
 
-/// How reliable the information is (`ARAContentGrade`).
+/// How far to trust a piece of musical information (`ARAContentGrade`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::ContentGrade;
+///
+/// // What the user checked beats what was only detected.
+/// assert!(ContentGrade::Adjusted > ContentGrade::Detected);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -32,7 +41,9 @@ pub enum ContentGrade {
 }
 
 impl ContentGrade {
-    /// The value the header gives the grade.
+    /// Returns the number the header gives the grade.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use tutti_ara::ContentGrade;
@@ -65,9 +76,31 @@ impl TryFrom<i32> for ContentGrade {
     }
 }
 
-/// That content of type `E` is available for `target`, and how reliable it is. It is the proof
-/// [`content_reader`](crate::DocumentController::content_reader) asks for, and it names the object it was
-/// confirmed for: the reader is made for that object and no other.
+/// The plug-in's answer that it has information of type `E` about the object `target`, and how good
+/// it is.
+///
+/// [`content_reader`](crate::DocumentController::content_reader) asks for this value, so a reader
+/// cannot be made without the check, or for another object. Get it from
+/// [`DocumentController::content`](crate::DocumentController::content).
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{ContentGrade, Note};
+///
+/// # let main = main_thread();
+/// let controller = song(main)?;
+/// if let Some(notes) = controller.content::<Note, _>(TAKE)? {
+///     assert_eq!(notes.target(), TAKE);
+///     if notes.grade() == ContentGrade::Initial {
+///         println!("these are placeholders, not yet an analysis");
+///     }
+/// }
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 pub struct Availability<T, E> {
     target: T,
     grade: ContentGrade,
@@ -75,13 +108,13 @@ pub struct Availability<T, E> {
 }
 
 impl<T: Copy, E> Availability<T, E> {
-    /// How reliable the information is.
+    /// Returns how far to trust the information.
     #[must_use]
     pub fn grade(&self) -> ContentGrade {
         self.grade
     }
 
-    /// The object the content is available for.
+    /// Returns the object the information is about.
     #[must_use]
     pub fn target(&self) -> T {
         self.target
@@ -105,15 +138,31 @@ impl<T: Copy + std::fmt::Debug, E> std::fmt::Debug for Availability<T, E> {
     }
 }
 
-/// A note (`ARAContentNote`).
+/// One note (`ARAContentNote`), found by the plug-in in a recording or offered by the host.
+///
+/// # Examples
+///
+/// The A above middle C, played for half a second, one second in:
+///
+/// ```
+/// use tutti_ara::tutti_music;
+/// use tutti_ara::tutti_units::{Hz, Seconds};
+/// use tutti_ara::Note;
+///
+/// // MIDI note 69 is A4; `Note` in `tutti_music` counts semitones from C0, which is MIDI 12.
+/// let a4 = tutti_music::Note::from_semitones_above_c0(69 - 12).unwrap();
+/// let note = Note::new(Seconds::new(1.0), Seconds::new(0.5)).with_pitch(Hz::new(440.0), a4);
+/// assert_eq!(note.volume.get(), 1.0);
+/// assert_eq!(note.duration, Seconds::new(0.5));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Note {
     /// The average frequency; `None` for a note with no defined pitch (percussive).
     pub frequency: Option<Hz>,
-    /// The pitch (the header's MIDI note number: A4 is 69), which may lie outside `0..=127`; `None` when
-    /// undefined.
+    /// The pitch (the header's MIDI note number: A4 is 69), which may lie outside `0..=127`; `None`
+    /// when undefined.
     pub pitch: Option<tutti_music::Note>,
     /// The level, `0.0` (weak) to `1.0` (strong), on a perceptual scale.
     pub volume: Normalized,
@@ -127,7 +176,10 @@ pub struct Note {
     pub signal_duration: Seconds,
 }
 
-/// A point of the tempo map (`ARAContentTempoEntry`): where a position in seconds lies in quarter notes.
+/// One point of the tempo map (`ARAContentTempoEntry`): a time in seconds and the quarter note it
+/// falls on.
+///
+/// Two or more of them say how fast the song goes. See [`new`](Self::new) for an example.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -138,7 +190,7 @@ pub struct TempoEntry {
     pub quarter: Beat,
 }
 
-/// A bar signature (`ARAContentBarSignature`): valid until the next one.
+/// A time signature (`ARAContentBarSignature`), which holds until the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -149,7 +201,7 @@ pub struct BarSignature {
     pub position: Beat,
 }
 
-/// The tuning of the octave (`ARAContentTuning`).
+/// How the twelve notes of the octave are tuned (`ARAContentTuning`).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -165,7 +217,7 @@ pub struct Tuning {
     pub name: Option<String>,
 }
 
-/// A key signature (`ARAContentKeySignature`): valid until the next one.
+/// A key (`ARAContentKeySignature`), which holds until the next one.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -180,7 +232,7 @@ pub struct KeySignature {
     pub position: Beat,
 }
 
-/// A chord of a lead sheet (`ARAContentChord`): valid until the next one.
+/// A chord of a lead sheet (`ARAContentChord`), which holds until the next one.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -189,10 +241,10 @@ pub struct Chord {
     pub root: i32,
     /// The bass note, as an index in the circle of fifths from C.
     pub bass: i32,
-    /// For each chromatic interval above the root: `0` unused, the diatonic degree it has in the chord (`1` to
-    /// `7`, `9`, `11` and `13`, the header's `kARAChordDiatonicDegree*`), `255` used with no known degree (any
-    /// other byte is not valid and is refused where it is read or given). All unused is the "undefined chord"
-    /// that marks a gap.
+    /// For each chromatic interval above the root: `0` unused, the diatonic degree it has in the
+    /// chord (`1` to `7`, `9`, `11` and `13`, the header's `kARAChordDiatonicDegree*`), `255` used
+    /// with no known degree (any other byte is not valid and is refused where it is read or given).
+    /// All unused is the "undefined chord" that marks a gap.
     #[cfg_attr(feature = "serde", serde(deserialize_with = "chord_intervals"))]
     pub intervals: [u8; 12],
     /// The name as the provider displays it.
@@ -216,7 +268,9 @@ fn chord_intervals<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Note {
-    /// A note with no pitch, at full level, from `start` lasting `duration`.
+    /// Creates a note with no pitch (a drum hit), at full level, from `start` lasting `duration`.
+    ///
+    /// See [`Note`] for an example.
     #[must_use]
     pub fn new(start: Seconds, duration: Seconds) -> Self {
         Self {
@@ -230,7 +284,9 @@ impl Note {
         }
     }
 
-    /// The note's pitch: its average frequency and the note it is.
+    /// Sets the note's average frequency and which note it is.
+    ///
+    /// See [`Note`] for an example.
     #[must_use]
     pub fn with_pitch(mut self, frequency: Hz, pitch: tutti_music::Note) -> Self {
         self.frequency = Some(frequency);
@@ -238,7 +294,17 @@ impl Note {
         self
     }
 
-    /// The note's level.
+    /// Sets how loud the note is, from 0 (weak) to 1 (strong), as heard.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::{Normalized, Seconds};
+    /// use tutti_ara::Note;
+    ///
+    /// let soft = Note::new(Seconds::new(0.0), Seconds::new(1.0))
+    ///     .with_volume(Normalized::new(0.25).unwrap());
+    /// ```
     #[must_use]
     pub fn with_volume(mut self, volume: Normalized) -> Self {
         self.volume = volume;
@@ -247,7 +313,21 @@ impl Note {
 }
 
 impl TempoEntry {
-    /// The point where `time` is `quarter` quarter notes.
+    /// Creates the point at which `time` is `quarter` quarter notes.
+    ///
+    /// # Examples
+    ///
+    /// At 120 beats a minute, two quarter notes pass each second:
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::{Beat, Seconds};
+    /// use tutti_ara::TempoEntry;
+    ///
+    /// let start = TempoEntry::new(Seconds::new(0.0), Beat::new(0.0));
+    /// let later = TempoEntry::new(Seconds::new(4.0), Beat::new(8.0));
+    /// let per_minute = (later.quarter.get() - start.quarter.get()) / (later.time.get() - start.time.get()) * 60.0;
+    /// assert_eq!(per_minute, 120.0);
+    /// ```
     #[must_use]
     pub fn new(time: Seconds, quarter: Beat) -> Self {
         Self { time, quarter }
@@ -255,7 +335,18 @@ impl TempoEntry {
 }
 
 impl BarSignature {
-    /// The signature from `position` quarter notes.
+    /// Creates a signature that starts at `position`, in quarter notes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::tutti_music::TimeSignature;
+    /// use tutti_ara::tutti_units::Beat;
+    /// use tutti_ara::BarSignature;
+    ///
+    /// let waltz = BarSignature::new(TimeSignature::from_numbers(3, 4).unwrap(), Beat::new(0.0));
+    /// assert_eq!(waltz.signature.beats_per_bar().get(), 3);
+    /// ```
     #[must_use]
     pub fn new(signature: TimeSignature, position: Beat) -> Self {
         Self {
@@ -266,7 +357,20 @@ impl BarSignature {
 }
 
 impl Tuning {
-    /// A tuning of concert pitch `concert_pitch` with `offsets` from `root` on.
+    /// Creates a tuning with the given frequency for concert A and an offset for each note from
+    /// `root` on.
+    ///
+    /// # Examples
+    ///
+    /// Equal temperament, tuned to A = 440 Hz:
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::{Cents, Hz};
+    /// use tutti_ara::Tuning;
+    ///
+    /// let equal = Tuning::new(Hz::new(440.0), 0, [Cents::new(0.0); 12]).with_name("equal");
+    /// assert_eq!(equal.name.as_deref(), Some("equal"));
+    /// ```
     #[must_use]
     pub fn new(concert_pitch: Hz, root: i32, offsets: [Cents; 12]) -> Self {
         Self {
@@ -277,7 +381,9 @@ impl Tuning {
         }
     }
 
-    /// The name the provider displays.
+    /// Sets the name to show.
+    ///
+    /// See [`new`](Self::new) for an example.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -286,7 +392,24 @@ impl Tuning {
 }
 
 impl KeySignature {
-    /// A key of `root` using the intervals marked in `used`, from `position` quarter notes.
+    /// Creates a key on `root` that uses the intervals marked in `used`, from `position` in quarter
+    /// notes.
+    ///
+    /// # Examples
+    ///
+    /// C major (root 0 on the circle of fifths) has seven of the twelve semitones:
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::Beat;
+    /// use tutti_ara::KeySignature;
+    ///
+    /// let mut used = [false; 12];
+    /// for semitone in [0, 2, 4, 5, 7, 9, 11] {
+    ///     used[semitone] = true;
+    /// }
+    /// let c_major = KeySignature::new(0, used, Beat::new(0.0)).with_name("C major");
+    /// assert_eq!(c_major.used.iter().filter(|&&used| used).count(), 7);
+    /// ```
     #[must_use]
     pub fn new(root: i32, used: [bool; 12], position: Beat) -> Self {
         Self {
@@ -297,7 +420,9 @@ impl KeySignature {
         }
     }
 
-    /// The name the provider displays.
+    /// Sets the name to show.
+    ///
+    /// See [`new`](Self::new) for an example.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -306,8 +431,26 @@ impl KeySignature {
 }
 
 impl Chord {
-    /// A chord of `root` over `bass` with `intervals` (see [`intervals`](Self::intervals)), from `position`
-    /// quarter notes.
+    /// Creates a chord on `root` over the note `bass`, from `position` in quarter notes.
+    ///
+    /// `intervals` says which semitones above the root sound; see
+    /// [`intervals`](Self#structfield.intervals).
+    ///
+    /// # Examples
+    ///
+    /// C major: root, third and fifth, each with its degree:
+    ///
+    /// ```
+    /// use tutti_ara::tutti_units::Beat;
+    /// use tutti_ara::Chord;
+    ///
+    /// let mut intervals = [0; 12];
+    /// intervals[0] = 1; // the root
+    /// intervals[4] = 3; // the major third
+    /// intervals[7] = 5; // the fifth
+    /// let c = Chord::new(0, 0, intervals, Beat::new(0.0)).with_name("C");
+    /// assert_eq!(c.name.as_deref(), Some("C"));
+    /// ```
     #[must_use]
     pub fn new(root: i32, bass: i32, intervals: [u8; 12], position: Beat) -> Self {
         Self {
@@ -319,7 +462,9 @@ impl Chord {
         }
     }
 
-    /// The name the provider displays.
+    /// Sets the name to show.
+    ///
+    /// See [`new`](Self::new) for an example.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -332,12 +477,13 @@ mod sealed {
     use crate::controller_state::Tables;
 
     pub trait Event: Sized {
-        /// Copies the event the plug-in's pointer names; `None` for one whose values the types refuse.
+        /// Copies the event the plug-in's pointer names; `None` for one whose values the types
+        /// refuse.
         ///
         /// # Safety
         ///
-        /// `event` is what `getContentReaderDataForEvent` returned for this type: a pointer to the event
-        /// struct, valid until the next call, not necessarily aligned.
+        /// `event` is what `getContentReaderDataForEvent` returned for this type: a pointer to the
+        /// event struct, valid until the next call, not necessarily aligned.
         unsafe fn read(event: *const super::c_void) -> Option<Self>;
     }
 
@@ -349,17 +495,22 @@ mod sealed {
     }
 }
 
-/// An event type of a content reader: [`Note`], [`TempoEntry`], [`BarSignature`], [`Tuning`],
-/// [`KeySignature`] or [`Chord`]. Sealed: the header lists these.
+/// A type of information a content reader gives: [`Note`], [`TempoEntry`], [`BarSignature`],
+/// [`Tuning`], [`KeySignature`] or [`Chord`].
+///
+/// It is sealed: the header lists these.
 pub trait ContentEvent: sealed::Event {
     /// The content type that has events of this type.
     const TYPE: ContentTypeId;
 }
 
-/// What a content reader reads: an audio source, an audio modification or a playback region. Sealed.
+/// What a content reader can read about: an audio source, an audio modification or a playback
+/// region.
+///
+/// It is sealed.
 pub trait ContentTarget: sealed::Target {
-    /// The time domain of the ranges: [`ModificationTime`] for an audio source or an audio modification,
-    /// [`PlaybackTime`] for a playback region.
+    /// The time domain of the ranges: [`ModificationTime`] for an audio source or an audio
+    /// modification, [`PlaybackTime`] for a playback region.
     type Domain;
 }
 
@@ -419,7 +570,8 @@ target!(
     |_| false
 );
 
-/// A UTF-8 name out of a foreign struct, bounded: the plug-in's pointer is valid as long as the struct.
+/// A UTF-8 name out of a foreign struct, bounded: the plug-in's pointer is valid as long as the
+/// struct.
 fn read_name(name: *const c_char) -> Option<String> {
     const MAX: usize = 1024;
     if name.is_null() {
@@ -457,7 +609,8 @@ fn seconds(value: f64) -> Option<Seconds> {
     value.is_finite().then(|| Seconds::new(value))
 }
 
-/// The MIDI note number the header's `pitchNumber` says, as a note; `None` outside the octaves a note holds.
+/// The MIDI note number the header's `pitchNumber` says, as a note; `None` outside the octaves a
+/// note holds.
 fn pitch_of(number: i32) -> Option<tutti_music::Note> {
     // `Note` counts from C0, which is MIDI note 12; its octave is an `i8`.
     tutti_music::Note::from_semitones_above_c0(number.checked_sub(12)?)
@@ -548,14 +701,15 @@ event!(Chord, sys::ARAContentChord, SheetChords, |e| {
     })
 });
 
-/// A byte of a chord's interval array, as the header lists them (`ARAChordIntervalUsage`): `0x00` unused, the
-/// diatonic degrees `1` to `7`, `9`, `11` (`0x0B`) and `13` (`0x0D`), and `0xFF` used with no known degree.
+/// A byte of a chord's interval array, as the header lists them (`ARAChordIntervalUsage`): `0x00`
+/// unused, the diatonic degrees `1` to `7`, `9`, `11` (`0x0B`) and `13` (`0x0D`), and `0xFF` used
+/// with no known degree.
 pub(crate) fn is_chord_interval(byte: u8) -> bool {
     matches!(byte, 0x00..=0x07 | 0x09 | 0x0B | 0x0D | 0xFF)
 }
 
 /// The most items of one list a host reads, whatever count a plug-in gives: a count above it is
-/// [`Malformed`](ErrorKind::Malformed).
+/// [`Malformed`](crate::ErrorKind::Malformed).
 pub(crate) const MAX_ITEMS: usize = 1 << 20;
 
 #[cfg(test)]

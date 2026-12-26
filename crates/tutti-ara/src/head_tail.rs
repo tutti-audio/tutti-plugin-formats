@@ -52,7 +52,42 @@ struct Cell {
     plugin_ref: AtomicUsize,
 }
 
-/// What the render threads of one controller read: see the module docs.
+// The protocol.
+//
+// Every region has a cell (the slot of its entry in the controller's table): `state` is
+// `generation << 1 | live` and `plugin_ref` the plug-in's ref of it. There is one `inflight` count
+// and one `live` flag for the controller.
+//
+// * `get` adds one to `inflight`, fences (`SeqCst`), and compares the cell's whole `state` word
+//   with the handle's own generation and the live bit, and reads `live`. A mismatch (a destroyed
+//   region, a slot reused by another, a closed controller) gives the count back and answers `None`.
+//   Otherwise it reads `plugin_ref`, calls the plug-in, and gives the count back with `Release`.
+// * `publish` writes `plugin_ref`, then `state` with `Release`.
+// * `retire` stores the dead state, fences (`SeqCst`) and waits until `inflight` reads zero (an
+//   `Acquire` load), and only then is `destroyPlaybackRegion` called. `close` does the same with
+//   `live`, before `destroyDocumentController`.
+//
+// The two fences make the store-then-load pairs a total order: either `get` sees the region dead,
+// or the destroying thread sees `get`'s count and waits for it. The `Release`/`Acquire` on
+// `inflight` orders the plug-in call before the destroy that follows. The wait is bounded by the
+// calls already inside the plug-in, takes no lock and runs on the control side. One count per
+// controller is coarse (a destroy also waits for a `get` of another region) and simple. A
+// plug-in's call is `extern "C"`, so no panic guard is built around it.
+//
+// The loom models run the shipped `HeadTailShared` with an `extern "C"` plug-in that reads loom
+// cells, and start the render thread before the control side publishes, retires or closes (a
+// thread started after would see the writes whatever the orderings). Loom runs in CI only. What
+// each is built to catch:
+//
+// * `loom_head_tail_times_publish`: `publish`'s `Release` store or `get`'s `Acquire` load of
+//   `state` weakened.
+// * `loom_head_tail_times_retire_and_reuse`: either `SeqCst` fence, `get`'s `Release` count-back,
+//   the drain's `Acquire` load, a drain that does not wait, or a compare of the live bit only.
+// * `loom_head_tail_times_close`: the same with `close`.
+//
+// They do not cover the handle's `Arc` or the plug-in's own code.
+
+/// What the render threads of one controller read: see the protocol above.
 pub(crate) struct HeadTailShared {
     /// False once the controller is closing: the plug-in is never called again.
     live: AtomicBool,
@@ -102,8 +137,8 @@ impl HeadTailShared {
         cell.state.store(live_state(generation), Ordering::Release);
     }
 
-    /// A region is about to be destroyed: no `get` of it is inside the plug-in when this returns, and none
-    /// starts. Control side.
+    /// A region is about to be destroyed: no `get` of it is inside the plug-in when this returns,
+    /// and none starts. Control side.
     pub(crate) fn retire(&self, slot: u32, generation: u32) {
         if let Some(cell) = self.cells.get(slot as usize) {
             cell.state.store(dead_state(generation), Ordering::Release);
@@ -111,8 +146,8 @@ impl HeadTailShared {
         self.drain();
     }
 
-    /// The controller is about to be destroyed: no `get` is inside the plug-in when this returns, and none
-    /// calls it again. Control side.
+    /// The controller is about to be destroyed: no `get` is inside the plug-in when this returns,
+    /// and none calls it again. Control side.
     pub(crate) fn close(&self) {
         self.live.store(false, Ordering::Release);
         self.drain();
@@ -126,9 +161,9 @@ impl HeadTailShared {
         }
     }
 
-    /// The region's head and tail time in seconds, or `None` for a region that is gone, a slot another region
-    /// has taken, a closed controller or an answer the header does not allow. Any thread, no lock, no
-    /// allocation.
+    /// The region's head and tail time in seconds, or `None` for a region that is gone, a slot
+    /// another region has taken, a closed controller or an answer the header does not allow. Any
+    /// thread, no lock, no allocation.
     pub(crate) fn get(&self, slot: u32, generation: u32) -> Option<(f64, f64)> {
         let cell = self.cells.get(slot as usize)?;
         self.inflight.fetch_add(1, Ordering::Relaxed);
@@ -169,8 +204,21 @@ impl HeadTailShared {
     }
 }
 
-/// A playback region's head and tail time: how long before the region starts and after it ends the plug-in
-/// still renders sound of it (its pre-roll and ring-out).
+/// How long a playback region sounds before it starts and after it ends.
+///
+/// The *head* is the lead-in the plug-in needs to render (its pre-roll), and the *tail* is how long
+/// the sound rings on. A host starts processing the head early and keeps going for the tail.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::tutti_units::Seconds;
+/// use tutti_ara::HeadTail;
+///
+/// let reverb = HeadTail::new(Seconds::new(0.0), Seconds::new(2.5)).unwrap();
+/// assert_eq!(reverb.tail(), Seconds::new(2.5));
+/// assert_eq!(HeadTail::new(Seconds::new(-1.0), Seconds::new(0.0)), None);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeadTail {
     head: Seconds,
@@ -197,52 +245,69 @@ impl<'de> serde::Deserialize<'de> for HeadTail {
 }
 
 impl HeadTail {
-    /// A head of `head` and a tail of `tail`, or `None` unless both are finite and not negative.
+    /// Returns the pair, or `None` unless both times are finite and not negative.
+    ///
+    /// See [`HeadTail`] for an example.
     #[must_use]
     pub fn new(head: Seconds, tail: Seconds) -> Option<Self> {
         let valid = |time: Seconds| time.get().is_finite() && time.get() >= 0.0;
         (valid(head) && valid(tail)).then_some(Self { head, tail })
     }
 
-    /// The time before the region's start.
+    /// Returns the time before the region's start.
     #[must_use]
     pub fn head(&self) -> Seconds {
         self.head
     }
 
-    /// The time after the region's end.
+    /// Returns the time after the region's end.
     #[must_use]
     pub fn tail(&self) -> Seconds {
         self.tail
     }
 }
 
-/// The handle a render thread holds to ask the plug-in for one playback region's [`HeadTail`].
+/// What an audio thread uses to ask a plug-in how long one playback region sounds beyond its ends.
 ///
-/// Made on the control side by [`DocumentController::head_tail_times`](crate::DocumentController::head_tail_times).
-/// [`get`](Self::get) takes no lock, allocates nothing and never reaches the registry or the controller's
-/// tables, so a render thread (a thread the app marked with a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope)) may call it. It is `Send + Sync`.
+/// [`DocumentController::head_tail_times`](crate::DocumentController::head_tail_times) makes it on
+/// the main thread. [`get`](Self::get) takes no lock and allocates nothing, so a marked audio
+/// thread may call it. It is `Send + Sync`.
 ///
-/// **Clone and drop it on the control side** and give the render thread a reference: the last drop frees the
-/// shared words, which a render thread must not do (a drop inside a realtime scope panics in a debug build).
+/// The plug-in's function "can be called either from the model thread or from any (realtime or
+/// offline) audio rendering thread" (`ARAInterface.h` line 2864).
 ///
-/// # How `get` avoids a lock
+/// **Clone and drop it on the main thread**, and give the audio thread a reference. The last drop
+/// frees memory, which an audio thread must not do: a drop inside a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) panics in a debug build.
 ///
-/// It reads words kept in an `Arc` the handle holds: one cell per region (`max_regions` of them, allocated
-/// once when the controller is made, never moved) and one count of the calls in flight. The control side,
-/// before it destroys a region or the controller, marks the cell (or the controller) dead, fences, and
-/// waits until no call is in flight, so the plug-in is never called for a region or a controller that is
-/// gone; a stale handle of a reused slot compares its generation with the cell's and answers `None`. The
-/// plug-in's own call is an `extern "C"` function, so a panic in it aborts at its boundary and is not caught.
-/// A destroy of a region and the close of the controller wait for the calls already inside the plug-in (on
-/// the control side; unbounded only by the plug-in's own call, which the header makes short and
-/// non-blocking).
-///
-/// The values can change with any edit; the plug-in sends `notifyPlaybackRegionContentChanged` when they do.
-/// "The new values can only be reliably queried on the model thread once `endEditing()` has returned. On
+/// The values change with edits, and the plug-in then sends a content change for the region. "The
+/// new values can only be reliably queried on the model thread once `endEditing()` has returned. On
 /// audio threads, they can only be reliably queried until all render calls that may have occurred
 /// concurrently with `endEditing()` have returned" (`ARAInterface.h` line 2866).
+///
+/// Destroying the region, or closing the controller, waits for calls already inside the plug-in, so
+/// the plug-in is never asked about something that is gone. A panic in the plug-in's own call
+/// aborts the process, as for any `extern "C"` function.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// let times = controller.head_tail_times(CHORUS)?;
+///
+/// // On the audio thread:
+/// let ringing = times.get().expect("the region exists");
+/// assert_eq!(ringing.tail(), Seconds::new(0.0)); // this plug-in adds none
+///
+/// // Once the region is destroyed there is nothing to ask about.
+/// controller.edit()?.destroy_playback_region(CHORUS)?;
+/// assert_eq!(times.get(), None);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 pub struct HeadTailTimes {
     shared: Arc<HeadTailShared>,
     slot: u32,
@@ -275,12 +340,14 @@ impl HeadTailTimes {
         }
     }
 
-    /// The region's head and tail time, asked of the plug-in.
+    /// Asks the plug-in for the region's head and tail time.
     ///
-    /// `None` for a region that has been destroyed (also when its slot has a new region), after the
-    /// controller has closed, and for an answer the header does not allow
-    /// (not finite, or negative): the last is counted in
-    /// [`bad_head_tail_times`](crate::Counts::bad_head_tail_times). No error is built, so nothing is allocated.
+    /// Returns `None` for a region that has been destroyed, after the controller has closed, and
+    /// for an answer the header does not allow (not finite, or negative), which is counted in
+    /// [`Counts::bad_head_tail_times`](crate::Counts::bad_head_tail_times). No error is built, so
+    /// nothing is allocated.
+    ///
+    /// See [`HeadTailTimes`] for an example.
     #[must_use]
     pub fn get(&self) -> Option<HeadTail> {
         self.shared
@@ -300,9 +367,9 @@ mod loom_tests {
 
     use super::*;
 
-    /// What the "plug-in" owns: its code (loaded until the library is unloaded) and one region's memory.
-    /// `get` reads them from the plug-in's call; the control side writes them after the protocol says no call is
-    /// inside, and loom reports an access that is not ordered.
+    /// What the "plug-in" owns: its code (loaded until the library is unloaded) and one region's
+    /// memory. `get` reads them from the plug-in's call; the control side writes them after the
+    /// protocol says no call is inside, and loom reports an access that is not ordered.
     struct Plugin {
         loaded: UnsafeCell<bool>,
         region: UnsafeCell<f64>,
@@ -314,8 +381,8 @@ mod loom_tests {
     // SAFETY: as for `Sync`.
     unsafe impl Send for Plugin {}
 
-    /// The plug-in's function: answers the region's memory, and asserts that its code is loaded and that the
-    /// region it was given is the one published (ref 7 or, after reuse, 8).
+    /// The plug-in's function: answers the region's memory, and asserts that its code is loaded and
+    /// that the region it was given is the one published (ref 7 or, after reuse, 8).
     unsafe extern "C" fn model_call(
         controller: sys::ARADocumentControllerRef,
         region: sys::ARAPlaybackRegionRef,
@@ -363,8 +430,9 @@ mod loom_tests {
         })
     }
 
-    /// The render thread asks before the control side publishes the region (generation 1 is the first any slot
-    /// has): it answers `None`, or the value the plug-in's memory had when it was published.
+    /// The render thread asks before the control side publishes the region (generation 1 is the
+    /// first any slot has): it answers `None`, or the value the plug-in's memory had when it was
+    /// published.
     #[test]
     fn loom_head_tail_times_publish() {
         loom::model(|| {
@@ -388,10 +456,10 @@ mod loom_tests {
         });
     }
 
-    /// The render thread asks (with the handle of generation 1) while the control side retires the region,
-    /// has the plug-in free and rewrite its memory, and reuses the slot for another region (generation 2):
-    /// the answer is `None` or the old region's value, and the plug-in's memory is never touched while the
-    /// call is inside it.
+    /// The render thread asks (with the handle of generation 1) while the control side retires the
+    /// region, has the plug-in free and rewrite its memory, and reuses the slot for another region
+    /// (generation 2): the answer is `None` or the old region's value, and the plug-in's memory is
+    /// never touched while the call is inside it.
     #[test]
     fn loom_head_tail_times_retire_and_reuse() {
         loom::model(|| {

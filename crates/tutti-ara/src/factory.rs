@@ -15,7 +15,21 @@ use crate::controller_state::read_versioned;
 use crate::error::{CloseError, Error, ErrorKind};
 use crate::value::{ContentTypeId, Generation, TransformationFlags};
 
-/// The companion API a controller is bound with, which decides the legal channel-arrangement type.
+/// The plug-in format a factory is used with (ARA calls it the companion API).
+///
+/// It decides which kind of [`ChannelArrangement`](crate::ChannelArrangement) an audio source may
+/// have.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::Companion;
+///
+/// assert_eq!(factory().info().companion(), Companion::Vst3);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -28,8 +42,9 @@ pub enum Companion {
     Au,
 }
 
-/// What keeps a factory's memory valid: the library or the factory object that gave it. Dropped after
-/// everything that reads the factory.
+/// Whatever owns a factory's memory, such as the loaded library.
+///
+/// It is dropped only after everything that reads the factory.
 pub type KeepAlive = Box<dyn Any + Send + Sync>;
 
 struct FactoryInner {
@@ -40,11 +55,32 @@ struct FactoryInner {
     _keep: KeepAlive,
 }
 
-/// A factory's facts: its names, ids and capabilities, as read once from the plug-in. A value of its own, for
-/// an app that shows them where the plug-in is not loaded ([`Factory::info`]).
+/// What a plug-in says about itself: its names, its ids and what it can do.
 ///
-/// With the `serde` feature, reading one back refuses what [`Factory::from_raw`] refuses: an empty
-/// generation range and content-based fades for one border only.
+/// It is a plain value, copied out of the plug-in once. Keep it to list plug-ins that are not
+/// loaded.
+///
+/// With the `serde` feature, reading one back refuses an empty range of versions and content-based
+/// fades for one border only, as [`Factory::from_raw`] does.
+///
+/// # Examples
+///
+/// Choosing whether a plug-in suits a job:
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{ContentTypeId, Generation, TransformationFlags};
+///
+/// # let factory = factory(); // from a loaded plug-in
+/// let info = factory.info();
+/// assert_eq!(info.plug_in_name(), "Test Plug-In");
+/// assert!(info.generations().contains(&Generation::LATEST));
+/// // It can find notes and tempo in a recording, and can time-stretch.
+/// assert!(info.analyzeable_content_types().contains(&ContentTypeId::Notes));
+/// assert!(info.supported_transformations().contains(TransformationFlags::TIMESTRETCH));
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct FactoryInfo {
@@ -132,8 +168,30 @@ unsafe impl Send for FactoryInner {}
 // SAFETY: as for `Send`: no field is mutated after construction.
 unsafe impl Sync for FactoryInner {}
 
-/// A plug-in's `ARAFactory`: its names, ids and capabilities, and the way to [initialize](Self::initialize)
-/// it. Cloning is cheap; a clone shares the factory.
+/// A plug-in's ARA entry point: it describes the plug-in and starts ARA in it.
+///
+/// You usually get one from the module of the plug-in's format (`clap::factory`, `vst3::factory`,
+/// `au::factory`). [`initialize`](Self::initialize) comes next. Cloning is cheap, and clones share
+/// the factory.
+///
+/// It wraps the plug-in's `ARAFactory`, which is read-only data.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{AssertMode, Generation};
+///
+/// # let main = main_thread();
+/// # let factory = factory(); // from a loaded plug-in
+/// println!("{} {}", factory.info().plug_in_name(), factory.info().version());
+///
+/// let initialized = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+/// assert_eq!(initialized.generation(), Generation::V2_3Final);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone)]
 pub struct Factory {
     inner: Arc<FactoryInner>,
@@ -149,7 +207,8 @@ impl std::fmt::Debug for Factory {
     }
 }
 
-/// A display string the header does not require ("user-presentable meta information"): NULL reads as empty.
+/// A display string the header does not require ("user-presentable meta information"): NULL reads
+/// as empty.
 fn read_display_text(ptr: *const c_char, call: &'static str, what: &str) -> Result<String, Error> {
     if ptr.is_null() {
         Ok(String::new())
@@ -178,8 +237,8 @@ pub(crate) fn read_text(
     })
 }
 
-/// A count and a pointer the plug-in gave, as a slice, after the multiplication, the null check and the
-/// alignment have been checked.
+/// A count and a pointer the plug-in gave, as a slice, after the multiplication, the null check and
+/// the alignment have been checked.
 fn read_array<'a, T: Copy>(ptr: *const T, count: usize, what: &str) -> Result<&'a [T], Error> {
     const CALL: &str = "read the factory";
     if count == 0 {
@@ -273,7 +332,9 @@ fn read_info(
 }
 
 impl FactoryInfo {
-    /// The generations both the plug-in and this binding speak, oldest first.
+    /// Returns the versions of ARA that both the plug-in and this crate speak, oldest first.
+    ///
+    /// See [`FactoryInfo`] for an example.
     #[must_use]
     pub fn generations(&self) -> Vec<Generation> {
         Generation::ALL
@@ -282,62 +343,76 @@ impl FactoryInfo {
             .collect()
     }
 
-    /// The plug-in's `factoryID`: it identifies one version of one plug-in, and changes when the plug-in's
-    /// archive ids or capabilities do (a cache key, not an identity across versions). Compare by value.
+    /// Returns the plug-in's `factoryID`.
+    ///
+    /// It identifies one version of one plug-in, and changes when the plug-in's archive ids or
+    /// capabilities do. Use it as a cache key, not as the plug-in's identity across versions.
+    /// Compare it by value.
     #[must_use]
     pub fn factory_id(&self) -> &str {
         &self.factory_id
     }
 
-    /// The plug-in's name (`plugInName`). Text the plug-in gave, unnormalized.
+    /// Returns the plug-in's name, as the plug-in wrote it.
     #[must_use]
     pub fn plug_in_name(&self) -> &str {
         &self.plug_in_name
     }
 
-    /// The manufacturer's name; empty when the plug-in gave none.
+    /// Returns the maker's name, or an empty string if the plug-in gave none.
     #[must_use]
     pub fn manufacturer_name(&self) -> &str {
         &self.manufacturer_name
     }
 
-    /// The plug-in's information URL; empty when the plug-in gave none.
+    /// Returns the plug-in's web address, or an empty string if it gave none.
     #[must_use]
     pub fn information_url(&self) -> &str {
         &self.information_url
     }
 
-    /// The plug-in's version text; empty when the plug-in gave none.
+    /// Returns the plug-in's version text, or an empty string if it gave none.
     #[must_use]
     pub fn version(&self) -> &str {
         &self.version
     }
 
-    /// The archive id the plug-in writes now (`documentArchiveID`): the host stores it beside the archive.
+    /// Returns the id of the archive format the plug-in writes now (`documentArchiveID`).
+    ///
+    /// Store it beside each archive; [`Edit::restore`](crate::Edit::restore) takes it back.
     #[must_use]
     pub fn document_archive_id(&self) -> &str {
         &self.document_archive_id
     }
 
-    /// The archive ids the plug-in can still read, in the order of its preference.
+    /// Returns the older archive ids the plug-in can still read, in the order it prefers them.
+    ///
+    /// See [`reads_archive`](Self::reads_archive) for an example.
     pub fn compatible_document_archive_ids(&self) -> impl ExactSizeIterator<Item = &str> + '_ {
         self.compatible_document_archive_ids
             .iter()
             .map(String::as_str)
     }
 
-    /// Whether the plug-in reads an archive written under the id `id`: it is
-    /// [`document_archive_id`](Self::document_archive_id) or one of
+    /// Returns whether the plug-in can read an archive saved under `id`.
+    ///
+    /// That is, whether `id` is [`document_archive_id`](Self::document_archive_id) or one of
     /// [`compatible_document_archive_ids`](Self::compatible_document_archive_ids). Ask before
     /// [`Edit::restore`](crate::Edit::restore).
     ///
-    /// ```no_run
-    /// # fn check(factory: &tutti_ara::Factory, stored_id: &str) -> Result<(), &'static str> {
-    /// if !factory.info().reads_archive(stored_id) {
-    ///     return Err("the plug-in cannot read this archive");
-    /// }
-    /// # Ok(())
-    /// # }
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let factory = factory();
+    /// let info = factory.info();
+    /// // The current format, and an older one.
+    /// assert!(info.reads_archive(info.document_archive_id()));
+    /// let older = info.compatible_document_archive_ids().next().unwrap();
+    /// assert!(info.reads_archive(older));
+    /// assert!(!info.reads_archive("some.other.plug-in"));
     /// ```
     #[must_use]
     pub fn reads_archive(&self, id: &str) -> bool {
@@ -347,25 +422,28 @@ impl FactoryInfo {
                 .any(|compatible| compatible == id)
     }
 
-    /// The content types the plug-in can analyze.
+    /// Returns the kinds of information the plug-in can find in a recording.
     #[must_use]
     pub fn analyzeable_content_types(&self) -> &[ContentTypeId] {
         &self.analyzeable_content_types
     }
 
-    /// The transformations a playback region may use.
+    /// Returns the ways a playback region may change the sound.
     #[must_use]
     pub fn supported_transformations(&self) -> TransformationFlags {
         self.supported_transformations
     }
 
-    /// Whether the plug-in can store an audio source into an audio file chunk.
+    /// Returns whether the plug-in can save one recording's edits into the audio file itself.
+    ///
+    /// See
+    /// [`DocumentController::store_audio_file_chunk`](crate::DocumentController::store_audio_file_chunk).
     #[must_use]
     pub fn supports_storing_audio_file_chunks(&self) -> bool {
         self.supports_storing_audio_file_chunks
     }
 
-    /// The companion API the factory is read as.
+    /// Returns the plug-in format the factory is used with.
     #[must_use]
     pub fn companion(&self) -> Companion {
         self.companion
@@ -373,34 +451,59 @@ impl FactoryInfo {
 }
 
 impl Factory {
-    /// Wraps the factory `raw` of a plug-in, read as `companion`'s.
+    /// Wraps a plug-in's `ARAFactory` pointer, to be used with the format `companion`.
     ///
-    /// The header fields are copied here, so a plug-in that changes its factory later is not seen. A
-    /// `structSize` below the first revision, a string that is null or not UTF-8, a missing mandatory
-    /// callback, a generation range that is empty, a content type the header does not list and
-    /// content-based fades enabled for one border only ("must be enabled for either both or neither
-    /// border") are [`Malformed`](ErrorKind::Malformed). Fields past the plug-in's `structSize` are absent
-    /// ([`supports_storing_audio_file_chunks`](FactoryInfo::supports_storing_audio_file_chunks) is `false`).
+    /// The `clap`, `vst3` and `au` modules call this for you. Use it only with a loader of your
+    /// own.
+    ///
+    /// The header's fields are copied here, so a later change by the plug-in is not seen. Fields
+    /// past the plug-in's `structSize` count as absent
+    /// ([`supports_storing_audio_file_chunks`](FactoryInfo::supports_storing_audio_file_chunks) is
+    /// `false`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a null pointer, [`Malformed`](ErrorKind::Malformed)
-    /// for a factory that breaks a rule above.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a null pointer, and
+    /// [`Malformed`](ErrorKind::Malformed) for a factory that breaks one of these rules:
+    ///
+    /// - its `structSize` is at least that of the first revision;
+    /// - a required string is not null, and every string is UTF-8;
+    /// - the required callbacks are present;
+    /// - the range of versions is not empty;
+    /// - every content type is one the header lists;
+    /// - content-based fades "must be enabled for either both or neither border".
     ///
     /// # Safety
     ///
-    /// * `raw` points to an `ARAFactory` of the plug-in whose first `structSize` bytes are readable, and
-    ///   whose strings and arrays are valid, for as long as `keep` is alive; they are read-only and may be
-    ///   read from any thread.
-    /// * `keep` owns whatever provides `raw` (the library, the factory object): it is released only after
-    ///   the last [`Initialized`] of this factory is gone. It is `Send + Sync`, so a provider that is not
-    ///   (a COM object) is held in a main-thread cell by the glue.
-    /// * The plug-in's callbacks (the factory's function pointers and the ones of every controller made from it)
-    ///   stay callable while `keep` lives: the library is not unloaded under them.
-    /// * `raw`'s address identifies the factory: two calls with the same address are one factory, and
-    ///   [`initialize`](Self::initialize) shares one initialization between them. Two different plug-ins never
-    ///   give the same address while either is alive.
-    /// * `companion` is the API the plug-in will be bound with.
+    /// - `raw` points to an `ARAFactory` of the plug-in whose first `structSize` bytes are
+    ///   readable, and whose strings and arrays are valid, for as long as `keep` is alive. They are
+    ///   read-only and may be read from any thread.
+    /// - `keep` owns whatever provides `raw` (the library, the factory object): it is released only
+    ///   after the last [`Initialized`] of this factory is gone. It is `Send + Sync`, so a provider
+    ///   that is not (a COM object) is kept in a main-thread cell by the caller.
+    /// - The plug-in's callbacks (the factory's function pointers and those of every controller
+    ///   made from it) stay callable while `keep` lives: the library is not unloaded under them.
+    /// - `raw`'s address identifies the factory: two calls with the same address are one factory,
+    ///   and [`initialize`](Factory::initialize) shares one initialization between them. Two
+    ///   different plug-ins never give the same address while either is alive.
+    /// - `companion` is the format the plug-in will be bound with.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::{Companion, Factory};
+    ///
+    /// // SAFETY: the test plug-in's factory is a static of a C library linked into this program, so it
+    /// // stays valid and callable for the whole process and there is nothing to keep alive.
+    /// let factory = unsafe {
+    ///     Factory::from_raw(tutti_ara_test_plugin::ara_test_factory(), Box::new(()), Companion::Clap)
+    /// }?;
+    /// assert_eq!(factory.info().companion(), Companion::Clap);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub unsafe fn from_raw(
         raw: *const sys::ARAFactory,
         keep: KeepAlive,
@@ -435,7 +538,7 @@ impl Factory {
         })
     }
 
-    /// The factory's facts: its names, ids and capabilities.
+    /// Returns what the plug-in says about itself.
     #[must_use]
     pub fn info(&self) -> &FactoryInfo {
         &self.inner.info
@@ -450,19 +553,46 @@ impl Factory {
         &self.inner.table
     }
 
-    /// `initializeARAWithConfiguration`, at the newest generation both sides speak that is at most `max`.
+    /// Starts ARA in the plug-in, at the newest version both sides speak that is at most `max`.
     ///
-    /// A second `initialize` of the same factory while an [`Initialized`] lives shares it when it would pick
-    /// the same generation. The `assert` mode applies when the first initialization of a generation is
-    /// made: the cell is one per generation, shared by every plug-in.
+    /// ARA requires every other use of a plug-in to lie between this call and its end: "all calls
+    /// on a factory may only be made between a single call to initializeARAWithConfiguration() and
+    /// another single call to uninitializeARA()". The end comes when the last [`Initialized`] and
+    /// controller are gone.
+    ///
+    /// Calling it again while an [`Initialized`] lives shares that one, if the same version would
+    /// be picked. The `assert` mode applies when the first initialization of a version is made,
+    /// because plug-ins share one assert hook for each version.
     ///
     /// # Errors
     ///
-    /// [`Incompatible`](ErrorKind::Incompatible) when no generation up to `max` is common,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when a live initialization of this factory picked
-    /// another generation, [`Busy`](ErrorKind::Busy) when the factory's last initialization was dropped off the
-    /// thread that made it (it leaked: the plug-in is still initialized and is never uninitialized) and
-    /// [`Panicked`](ErrorKind::Panicked) for a panic in the plug-in's call.
+    /// Returns
+    ///
+    /// - [`Incompatible`](ErrorKind::Incompatible) if no version up to `max` is common to both;
+    /// - [`InvalidInput`](ErrorKind::InvalidInput) if a live initialization of this factory has
+    ///   another version;
+    /// - [`Busy`](ErrorKind::Busy) if its last initialization was dropped off the thread that made
+    ///   it (it leaked, so the plug-in is still initialized);
+    /// - [`Panicked`](ErrorKind::Panicked) if the plug-in's call panicked.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::{AssertMode, ErrorKind, Generation};
+    ///
+    /// # let main = main_thread();
+    /// # let factory = factory();
+    /// let first = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+    /// // The same version is shared; another one is refused while the first lives.
+    /// let second = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+    /// assert_eq!(first.generation(), second.generation());
+    /// let older = factory.initialize(main, Generation::V2_0Final, AssertMode::Count);
+    /// assert_eq!(older.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn initialize(
         &self,
         main: MainThreadMarker,
@@ -546,9 +676,11 @@ impl Factory {
 
 /// What the process knows of a factory's initialization.
 enum Slot {
-    /// Initialized; the weak reference is dead once the last [`Initialized`] and controller are gone.
+    /// Initialized; the weak reference is dead once the last [`Initialized`] and controller are
+    /// gone.
     Live(Weak<InitInner>),
-    /// The last hold was dropped off the initializing thread: the plug-in stays initialized for good.
+    /// The last hold was dropped off the initializing thread: the plug-in stays initialized for
+    /// good.
     Leaked,
 }
 
@@ -617,8 +749,35 @@ impl Drop for InitInner {
     }
 }
 
-/// A factory that is initialized: the plug-in accepts controllers. Cloning shares the initialization;
-/// `uninitializeARA` runs when the last clone and the last controller are gone.
+/// A plug-in in which ARA has been started, ready to make document controllers.
+///
+/// [`Factory::initialize`] makes it. Cloning shares it.
+///
+/// # Release order
+///
+/// Each controller holds an `Initialized`. So ARA ends (`uninitializeARA`) only when the last clone
+/// and the last controller are gone, and the factory's library is released after that.
+///
+/// Ending happens on the thread that started it. If the last clone is dropped on another thread,
+/// the initialization and the library are **leaked**, so that the plug-in's memory stays valid.
+/// [`close`](Self::close) is the drop that answers.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let initialized = initialized(main); // factory.initialize(..)
+/// assert_eq!(initialized.factory().info().plug_in_name(), "Test Plug-In");
+/// // The plug-in has raised no assert.
+/// assert!(!initialized.failed_assertion());
+/// assert!(initialized.first_assertion().is_none());
+///
+/// assert!(initialized.close(main)?.is_none());
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone)]
 pub struct Initialized {
     pub(crate) inner: Arc<InitInner>,
@@ -634,49 +793,75 @@ impl std::fmt::Debug for Initialized {
 }
 
 impl Initialized {
-    /// The generation `initialize` picked.
+    /// Returns the version of ARA in use.
     #[must_use]
     pub fn generation(&self) -> Generation {
         self.inner.generation
     }
 
-    /// The factory.
+    /// Returns the factory.
     #[must_use]
     pub fn factory(&self) -> &Factory {
         &self.inner.factory
     }
 
-    /// How many asserts the plug-ins of this generation raised.
+    /// Returns how many asserts the plug-ins of this ARA version have raised, by category.
+    ///
+    /// See [`failed_assertion`](Self::failed_assertion) for what an assert means.
     #[must_use]
     pub fn assertions(&self) -> AssertCounts {
         assertion::counts(self.inner.generation)
     }
 
-    /// Whether any plug-in of this generation raised an assert: after one the plug-in has said the host broke
-    /// a rule, and what follows is undefined. The assert is a debug facility (a release plug-in does not
-    /// call it), so `false` says nothing about whether a call went wrong.
+    /// Returns whether a plug-in of this ARA version has raised an assert.
+    ///
+    /// An assert is the plug-in saying that the host broke a rule, after which what follows is
+    /// undefined. It is a debugging aid that release plug-ins do not use, so `false` does not show
+    /// that every call was right.
+    ///
+    /// See [`Initialized`] for an example.
     #[must_use]
     pub fn failed_assertion(&self) -> bool {
         assertion::failed(self.inner.generation)
     }
 
-    /// The first assert raised, with the call the thread was in.
+    /// Returns the first assert raised, with the call the thread was in.
     #[must_use]
     pub fn first_assertion(&self) -> Option<Assertion> {
         assertion::first(self.inner.generation)
     }
 
-    /// Ends this clone: when it is the last and no controller lives, `uninitializeARA` runs now, on the
-    /// main thread (`main` is the proof, and is not stored). Gives the initialization back while it is still in
-    /// use, as [`Arc::try_unwrap`] does.
+    /// Drops this clone and, if it was the last, ends ARA in the plug-in now.
     ///
-    /// The value is a panic in the plug-in's `uninitializeARA` ([`ErrorKind::Panicked`]); the initialization
-    /// is over all the same. When a controller's end, or a drop, is what runs `uninitializeARA`, a panic there
-    /// is caught and says nothing.
+    /// `main` shows that the call is on the main thread; it is not stored.
+    ///
+    /// The value is a panic in the plug-in's `uninitializeARA` ([`ErrorKind::Panicked`]); ARA has
+    /// ended all the same. When a drop, or a controller's end, is what ends ARA, such a panic is
+    /// caught and not reported.
     ///
     /// # Errors
     ///
-    /// The initialization back with [`Busy`](ErrorKind::Busy) while another clone or a controller holds it.
+    /// Returns the initialization back, with [`Busy`](ErrorKind::Busy), while another clone or a
+    /// controller holds it, as [`Arc::try_unwrap`](std::sync::Arc::try_unwrap) does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let initialized = initialized(main);
+    /// let clone = initialized.clone();
+    /// let failed = initialized.close(main).unwrap_err();
+    /// assert_eq!(failed.error().kind(), ErrorKind::Busy);
+    ///
+    /// drop(clone);
+    /// failed.into_inner().close(main)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn close(self, main: MainThreadMarker) -> Result<Option<Error>, CloseError<Self>> {
         let _ = main;
         match Arc::try_unwrap(self.inner) {

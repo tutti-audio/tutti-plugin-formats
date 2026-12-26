@@ -1,38 +1,78 @@
-//! VST 3's side of ARA: the main factory classes, the component's entry points and the bind.
+//! ARA for VST 3 plug-ins: finding a plug-in's factory and binding instances of it.
 //!
 //! * [`factory`] gives the [`Factory`] of a loaded plug-in, read from its own module.
-//! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of the same
-//!   name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the [`Factory`] of one.
-//! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its [`ExtensionInstance`].
-//! * [`playback_renderer`] makes the playback renderer view over the borrow of the
-//!   plug-in in its not-active type.
+//! * [`factories`] lists a module's ARA main factory classes, each paired with the audio class of
+//!   the same name ([`AraFactories::classes`]), and [`AraFactories::for_class`] gives the
+//!   [`Factory`] of one.
+//! * [`bind`] binds a not-yet-configured component to a [`DocumentController`] and gives its
+//!   [`ExtensionInstance`].
+//! * [`playback_renderer`] makes the playback renderer view over the borrow of the plug-in in its
+//!   not-active type.
 //! * [`entry_point`] says which entry point a bind went through.
 //!
-//! ### The module outlives what it made
+//! # Examples
 //!
-//! The `IMainFactory` object that gave `getFactory` must live "throughout the lifetime of the object that provided
-//! it", longer than the `ARAFactory` is read: the [`Factory`] made by [`AraFactories::for_class`] keeps a clone of the
-//! [`Module`] **and** the object, and releases the object (on the main thread, as COM `Release` runs plug-in
-//! code) before the module can unload. The module's own rule does the rest: a `Module` stays loaded while a clone
-//! lives, so the [`Initialized`](crate::Initialized) and every controller made from the factory keep the
-//! library loaded, and the exit hook runs when the last of them has gone. A factory dropped off the main thread
-//! leaks the object (never released, never touched again) instead of running its `Release` there.
+//! From a freshly loaded plug-in to one that plays a region:
 //!
-//! ### Realtime threads
+//! ```no_run
+//! use tutti_ara::tutti_rt_main_thread::MainThreadMarker;
+//! use tutti_ara::tutti_vst3::{Inactive, Plugin};
+//! use tutti_ara::vst3;
+//! use tutti_ara::*;
 //!
-//! `tutti-vst3` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread call it makes
-//! into a plug-in not set up offline (`process`, `flush`, `setProcessing` and `getTailSamples` on the audio thread), so this
-//! crate's [`HeadTailTimes`](crate::HeadTailTimes) and other render-thread calls know they are on a render thread
-//! without the app doing anything. A `tutti_rt_lock` lock taken inside a scope and the drop of a `ControlDrop`
-//! panic in a debug build; an allocation is not caught by the scope, only by a checking global allocator that
-//! asks `RealtimeScope::is_inside` (see the crate docs). A thread the app runs a plug-in's processing on outside
-//! `tutti-vst3`'s calls must mark itself with a scope. The binding itself never takes a lock or allocates on
-//! those calls.
+//! fn open(
+//!     plugin: &mut Plugin<Inactive>,
+//!     main: MainThreadMarker,
+//!     audio: impl AudioAccess,
+//!     region: PlaybackRegionId,
+//! ) -> Result<(DocumentController, ExtensionInstance), Box<dyn std::error::Error>> {
+//!     let factory = vst3::factory(main, plugin)?.ok_or("this plug-in has no ARA")?;
+//!     let init = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+//!     let services = HostServices::builder(audio).build();
+//!     let controller = init.create_controller(main, services, &DocumentProperties::new())?;
 //!
-//! ### Latency
+//!     // Bind before the component is activated or given any state.
+//!     let mut bound = vst3::bind(plugin, &controller, Roles::all(), Roles::all())?;
 //!
-//! "The latency must be read after the bind": read `getLatencySamples` after [`bind`] (and after the first
-//! region is added to a playback renderer) and not before.
+//!     // ... create the model, with `region` in it, in an edit cycle ...
+//!
+//!     vst3::playback_renderer(&mut bound, plugin)?.add_region(region)?;
+//!     Ok((controller, bound))
+//! }
+//! ```
+//!
+//! # The module outlives what it made
+//!
+//! The `IMainFactory` object that gave `getFactory` must live "throughout the lifetime of the
+//! object that provided it", longer than the `ARAFactory` is read. So the [`Factory`] made by
+//! [`AraFactories::for_class`] keeps a clone of the [`Module`] **and** the object, and releases the
+//! object (on the main thread, as COM `Release` runs plug-in code) before the module can unload.
+//!
+//! The module's own rule does the rest: a `Module` stays loaded while a clone lives, so the
+//! [`Initialized`](crate::Initialized) and every controller made from the factory keep the library
+//! loaded, and the exit hook runs when the last of them has gone. A factory dropped off the main
+//! thread leaks the object (never released, never touched again) instead of running its `Release`
+//! there.
+//!
+//! # Threads
+//!
+//! `tutti-vst3` enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) around every audio-thread
+//! call it makes into a plug-in not set up offline (`process`, `flush`, `setProcessing` and
+//! `getTailSamples` on the audio thread). So this crate's [`HeadTailTimes`](crate::HeadTailTimes)
+//! and other render-thread calls know they are on a render thread without your application doing
+//! anything.
+//!
+//! A `tutti_rt_lock` lock taken inside a scope and the drop of a `ControlDrop` panic in a debug
+//! build. An allocation is not caught by the scope, only by a checking global allocator that asks
+//! `RealtimeScope::is_inside` (see the crate docs).
+//!
+//! A thread your application runs a plug-in's processing on outside `tutti-vst3`'s calls must mark
+//! itself with a scope. The binding itself never takes a lock or allocates on those calls.
+//!
+//! # Latency
+//!
+//! "The latency must be read after the bind": read `getLatencySamples` after [`bind`] (and after
+//! the first region is added to a playback renderer) and not before.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -63,7 +103,8 @@ struct MainVtbl {
     get_factory: unsafe extern "system" fn(*mut c_void) -> *const sys::ARAFactory,
 }
 
-/// `ARA::IPlugInEntryPoint` (line 128): `getFactory`, then the deprecated `bindToDocumentController`.
+/// `ARA::IPlugInEntryPoint` (line 128): `getFactory`, then the deprecated
+/// `bindToDocumentController`.
 #[repr(C)]
 struct EntryVtbl {
     base: UnknownVtbl,
@@ -104,8 +145,19 @@ unsafe fn vtable<'a, V>(object: *mut c_void) -> &'a V {
 
 /// An ARA main factory class of a module, paired with the audio class of the same name.
 ///
-/// "The plug-in must use the same class name for the matching pair of `IMainFactory` and `IAudioProcessor`
-/// classes", so a host pairs them without creating instances.
+/// "The plug-in must use the same class name for the matching pair of `IMainFactory` and
+/// `IAudioProcessor` classes", so a host pairs them without creating instances.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::vst3::AraClass;
+///
+/// fn describe(class: &AraClass) -> String {
+///     let (main, audio) = (class.main_class(), class.audio_class());
+///     format!("{}: factory {main:?}, processor {audio:?}", class.name())
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AraClass {
     name: String,
@@ -114,27 +166,27 @@ pub struct AraClass {
 }
 
 impl AraClass {
-    /// The name both classes carry.
+    /// Returns the name both classes carry.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The id of the `IMainFactory` class.
+    /// Returns the id of the `IMainFactory` class.
     #[must_use]
     pub fn main_class(&self) -> ClassId {
         self.main_class
     }
 
-    /// The id of the audio class to create plug-in instances of.
+    /// Returns the id of the audio class to create plug-in instances of.
     #[must_use]
     pub fn audio_class(&self) -> ClassId {
         self.audio_class
     }
 }
 
-/// The ARA classes of a VST 3 module: each main factory class (category `ARA Main Factory Class`) that has an
-/// audio class of the same name, and the [`Factory`] of each.
+/// The ARA classes of a VST 3 module: each main factory class (category `ARA Main Factory Class`)
+/// that has an audio class of the same name, and the [`Factory`] of each.
 ///
 /// It keeps the module loaded, and so does every [`Factory`] it gives. The CLAP side's equal is
 /// [`AraFactories`], whose lookup is by plug-in id; a VST 3 plug-in is found by the
@@ -145,12 +197,29 @@ pub struct AraFactories {
     classes: Vec<AraClass>,
 }
 
-/// The ARA classes of `module`: each main factory class (category `ARA Main Factory Class`) that has an audio
-/// class of the same name.
+/// The ARA classes of `module`: each main factory class (category `ARA Main Factory Class`) that
+/// has an audio class of the same name.
 ///
 /// # Errors
 ///
 /// The module's own errors when its factory cannot be read.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::tutti_rt_main_thread::MainThreadMarker;
+/// use tutti_ara::tutti_vst3::Module;
+/// use tutti_ara::vst3;
+///
+/// fn names(main: MainThreadMarker, module: &Module) -> Result<(), tutti_ara::Error> {
+///     let list = vst3::factories(main, module)?;
+///     for class in list.classes() {
+///         let factory = list.for_class(main, class)?;
+///         println!("{}: {}", class.name(), factory.info().version());
+///     }
+///     Ok(())
+/// }
+/// ```
 pub fn factories(main: MainThreadMarker, module: &Module) -> Result<AraFactories, Error> {
     const CALL: &str = "list the module's ARA classes";
     let factory = module.factory(main);
@@ -187,19 +256,20 @@ pub fn factories(main: MainThreadMarker, module: &Module) -> Result<AraFactories
 }
 
 impl AraFactories {
-    /// The module's ARA classes, each main factory class with the audio class to create instances of.
+    /// Returns the module's ARA classes, each main factory class with the audio class to create
+    /// instances of.
     #[must_use]
     pub fn classes(&self) -> &[AraClass] {
         &self.classes
     }
 
-    /// How many ARA classes the module lists.
+    /// Returns how many ARA classes the module lists.
     #[must_use]
     pub fn len(&self) -> usize {
         self.classes.len()
     }
 
-    /// Whether the module lists none.
+    /// Returns whether the module lists none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.classes.is_empty()
@@ -211,10 +281,15 @@ impl AraFactories {
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when `class` is not one of [`classes`](Self::classes); the module's
-    /// own errors when the object cannot be created, [`Malformed`](ErrorKind::Malformed) for a null
-    /// factory, for a factory whose `plugInName` is not the class's name (`ARAVST3.h` line 134) and for a factory
-    /// the header does not allow (see [`Factory::from_raw`]).
+    /// [`InvalidInput`](ErrorKind::InvalidInput) when `class` is not one of
+    /// [`classes`](Self::classes); the module's own errors when the object cannot be created,
+    /// [`Malformed`](ErrorKind::Malformed) for a null factory, for a factory whose `plugInName` is
+    /// not the class's name (`ARAVST3.h` line 134) and for a factory the header does not allow (see
+    /// [`Factory::from_raw`]).
+    ///
+    /// # Examples
+    ///
+    /// See [`factories`] for an example.
     pub fn for_class(&self, main: MainThreadMarker, class: &AraClass) -> Result<Factory, Error> {
         const CALL: &str = "read a VST 3 ARA factory";
         if !self.classes.contains(class) {
@@ -268,14 +343,18 @@ impl AraFactories {
     }
 }
 
-/// The ARA [`Factory`] of a loaded plug-in, read from its own module: the ARA class whose audio class is the
-/// plug-in's class. `None` when the module has no such class.
+/// The ARA [`Factory`] of a loaded plug-in, read from its own module: the ARA class whose audio
+/// class is the plug-in's class. `None` when the module has no such class.
 ///
 /// The factory keeps the module loaded and may outlive the plug-in.
 ///
 /// # Errors
 ///
 /// As [`factories`] and [`AraFactories::for_class`].
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn factory<S: Main>(
     main: MainThreadMarker,
     plugin: &Plugin<S>,
@@ -288,11 +367,11 @@ pub fn factory<S: Main>(
         .transpose()
 }
 
-/// What keeps an `IMainFactory` object and its module alive, for as long as the [`Factory`] and everything made
-/// from it.
+/// What keeps an `IMainFactory` object and its module alive, for as long as the [`Factory`] and
+/// everything made from it.
 struct Keep {
-    /// The object whose `getFactory` gave the `ARAFactory`. Its borrow of the module is lifted: `module` below
-    /// is dropped after it and keeps the library loaded.
+    /// The object whose `getFactory` gave the `ARAFactory`. Its borrow of the module is lifted:
+    /// `module` below is dropped after it and keeps the library loaded.
     object: Option<RawInterface<'static>>,
     _module: Module,
     thread: MainThreadId,
@@ -318,7 +397,8 @@ impl Drop for Keep {
     }
 }
 
-/// The entry point of the component an [`ExtensionInstance`] was bound through (see [`entry_point`]).
+/// The entry point of the component an [`ExtensionInstance`] was bound through (see
+/// [`entry_point`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EntryPoint {
@@ -328,7 +408,19 @@ pub enum EntryPoint {
     Deprecated,
 }
 
-/// Which entry point the bind that made `bound` went through, `None` when it bound a CLAP plug-in.
+/// Returns which entry point the bind that made `bound` went through, or `None` when it bound a
+/// CLAP plug-in.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::vst3::{self, EntryPoint};
+/// use tutti_ara::ExtensionInstance;
+///
+/// fn has_every_role(bound: &ExtensionInstance) -> bool {
+///     vst3::entry_point(bound) == Some(EntryPoint::Deprecated)
+/// }
+/// ```
 #[must_use]
 pub fn entry_point(bound: &ExtensionInstance) -> Option<EntryPoint> {
     (bound.companion() == Companion::Vst3).then_some(if bound.deprecated_entry {
@@ -340,35 +432,43 @@ pub fn entry_point(bound: &ExtensionInstance) -> Option<EntryPoint> {
 
 const BIND_CALL: &str = "bind a VST 3 plug-in to a document controller";
 
-/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the instance's
-/// [`ExtensionInstance`].
+/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the
+/// instance's [`ExtensionInstance`].
 ///
-/// Call it on the main thread, on a plug-in that has not been configured or loaded state, before anything else:
-/// the header allows the bind "only once during the lifetime of the IAudioProcessor component, before the first
-/// call to setActive or setState or getProcessContextRequirements or the creation of the GUI". The plug-in's own
-/// `Plugin::keep_until_destroyed` refuses a plug-in that has been used before the plug-in's bind is called.
+/// Call it on the main thread, on a plug-in that has not been configured or loaded state, before
+/// anything else: the header allows the bind "only once during the lifetime of the IAudioProcessor
+/// component, before the first call to setActive or setState or getProcessContextRequirements or
+/// the creation of the GUI". The plug-in's own `Plugin::keep_until_destroyed` refuses a plug-in
+/// that has been used before the plug-in's bind is called.
 ///
-/// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated `IPlugInEntryPoint` is bound
-/// with its `bindToDocumentController`, which "is equivalent to the new call with no known roles set": it gets
-/// all three roles (`known` and `assigned` are not sent). [`entry_point`] says which was used.
+/// The component's `IPlugInEntryPoint2` is used; a plug-in with only the deprecated
+/// `IPlugInEntryPoint` is bound with its `bindToDocumentController`, which "is equivalent to the
+/// new call with no known roles set": it gets all three roles (`known` and `assigned` are not
+/// sent). [`entry_point`] says which was used.
 ///
-/// The plug-in counts as used for a bind as soon as the value is stored, which is before the factory check and
-/// the plug-in's bind: a bind that fails after that (a factory that is not the controller's, a null answer)
-/// leaves the plug-in holding a kept value that never bound, and the plug-in cannot be bound again; drop it
-/// and load another. The instance's factory is matched by its `factoryID`, which the header requires to equal
-/// the controller's; its `plugInName` is not compared again here (it is part of the factory the controller
-/// was made from, whose name `AraFactories::for_class` checks against the class).
+/// The plug-in counts as used for a bind as soon as the value is stored, which is before the
+/// factory check and the plug-in's bind: a bind that fails after that (a factory that is not the
+/// controller's, a null answer) leaves the plug-in holding a kept value that never bound, and the
+/// plug-in cannot be bound again; drop it and load another. The instance's factory is matched by
+/// its `factoryID`, which the header requires to equal the controller's; its `plugInName` is not
+/// compared again here (it is part of the factory the controller was made from, whose name
+/// `AraFactories::for_class` checks against the class).
 ///
 /// The controller outlives the plug-in: the plug-in keeps a hold on it until it is destroyed, and
-/// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this call.
+/// [`DocumentController::close`] answers `Busy` meanwhile. Read the plug-in's latency after this
+/// call.
 ///
 /// # Errors
 ///
-/// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made
-/// for CLAP or when the plug-in has been used (before the plug-in is reached),
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the
+/// controller was made for CLAP or when the plug-in has been used (before the plug-in is reached),
 /// [`Unsupported`](ErrorKind::Unsupported) when the component has no ARA entry point,
-/// [`Malformed`](ErrorKind::Malformed) when its factory or its answer breaks a rule of the header ([`Roles`]
-/// says which), [`Refused`](ErrorKind::Refused) when it answers null.
+/// [`Malformed`](ErrorKind::Malformed) when its factory or its answer breaks a rule of the header
+/// ([`Roles`] says which), [`Refused`](ErrorKind::Refused) when it answers null.
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn bind(
     plugin: &mut Plugin<Inactive>,
     document: &DocumentController,
@@ -469,8 +569,8 @@ fn bind_deprecated(
     })
 }
 
-/// The bind through `IPlugInEntryPoint2`, with the roles: the plug-in's answer. The factory is checked first
-/// where the component also has `IPlugInEntryPoint`.
+/// The bind through `IPlugInEntryPoint2`, with the roles: the plug-in's answer. The factory is
+/// checked first where the component also has `IPlugInEntryPoint`.
 fn bind_with_roles(
     plugin: &mut Plugin<Inactive>,
     document: &DocumentController,
@@ -506,16 +606,21 @@ fn bind_with_roles(
     })
 }
 
-/// The playback renderer view of `bound`, over the borrow of `plugin` (inactive or set up, not active), the
-/// plug-in `bound` was made for.
+/// The playback renderer view of `bound`, over the borrow of `plugin` (inactive or set up, not
+/// active), the plug-in `bound` was made for.
 ///
-/// The borrow of `plugin` lasts as long as the view, so the plug-in cannot be activated meanwhile: the header
-/// allows the calls only "when the plug-in is not in render-state".
+/// The borrow of `plugin` lasts as long as the view, so the plug-in cannot be activated meanwhile:
+/// the header allows the calls only "when the plug-in is not in render-state".
 ///
 /// # Errors
 ///
-/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for (a plug-in of
-/// the other companion API never is) or the role was not assigned, [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for
+/// (a plug-in of the other companion API never is) or the role was not assigned,
+/// [`Gone`](ErrorKind::Gone) when the instance was destroyed.
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn playback_renderer<'a, S: PreActive>(
     bound: &'a mut ExtensionInstance,
     plugin: &'a mut Plugin<S>,

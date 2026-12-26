@@ -9,12 +9,35 @@ use crate::table::Kind;
 use crate::value::{ContentUpdateFlags, MusicalContextId, PlaybackTime, TimeRange};
 
 impl Edit<'_> {
-    /// `createMusicalContext`.
+    /// Adds a musical context: the song's tempo and bar grid, which tracks follow.
+    ///
+    /// The plug-in reads the tempo and bars themselves through your
+    /// [`ContentAccess`](crate::ContentAccess).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id the controller holds or an order index another live
-    /// context has; [`Malformed`](crate::ErrorKind::Malformed) for a null or `-1` ref from the plug-in.
+    /// Returns [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id the controller holds, a
+    /// NUL in the name or a color outside `0..=1`, and [`Malformed`](crate::ErrorKind::Malformed)
+    /// if the plug-in returns a null or `-1` ref.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// let properties = MusicalContextProperties::new().with_name("Song");
+    /// edit.create_musical_context(SONG, &properties)?;
+    /// // The same id twice is refused.
+    /// let again = edit.create_musical_context(SONG, &properties);
+    /// assert_eq!(again.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn create_musical_context(
         &mut self,
@@ -57,12 +80,26 @@ impl Edit<'_> {
         .map(|_| ())
     }
 
-    /// `updateMusicalContextProperties`.
+    /// Changes a musical context's name, order or color.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`InvalidInput`](crate::ErrorKind::InvalidInput) for an
-    /// order index another live context has.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a NUL in the name or a color outside
+    /// `0..=1`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// edit.update_musical_context(SONG, &MusicalContextProperties::new().with_name("Song, 120 bpm"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_musical_context(
         &mut self,
@@ -89,13 +126,37 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `updateMusicalContextContent`: the content the host provides for the context changed in `range`
-    /// (`None`: everywhere), leaving `remains_unchanged` unchanged.
+    /// Tells the plug-in that the tempo, bars, keys or chords of a context changed
+    /// (`updateMusicalContextContent`).
+    ///
+    /// `range` is the changed part of the song, or `None` for all of it. `remains_unchanged` names
+    /// what did not change.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`InvalidInput`](crate::ErrorKind::InvalidInput) for a
-    /// range that is not finite or has a negative duration.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a range that is not finite or has a
+    /// negative duration.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ContentUpdateFlags;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The tempo changed from 8 s for four seconds; no audio did.
+    /// edit.musical_context_content_changed(
+    ///     SONG,
+    ///     Some(TimeRange::new(Seconds::new(8.0), Seconds::new(4.0))),
+    ///     ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED,
+    /// )?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn musical_context_content_changed(
         &mut self,
@@ -127,12 +188,31 @@ impl Edit<'_> {
         })
     }
 
-    /// `destroyMusicalContext`.
+    /// Removes a musical context.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) while a region sequence
-    /// refers to the context.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`Busy`](crate::ErrorKind::Busy) while a region sequence refers to it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The "Vocals" track follows this context: remove it, with its region, first.
+    /// assert_eq!(edit.destroy_musical_context(SONG).unwrap_err().kind(), ErrorKind::Busy);
+    /// edit.destroy_playback_region(CHORUS)?;
+    /// edit.destroy_region_sequence(VOCALS)?;
+    /// edit.destroy_musical_context(SONG)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_musical_context(&mut self, id: MusicalContextId) -> Result<(), Error> {
         const CALL: &str = "destroy a musical context";

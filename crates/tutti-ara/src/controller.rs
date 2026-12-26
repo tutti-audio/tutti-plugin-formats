@@ -16,7 +16,8 @@ use crate::host::{self, HostServices};
 use crate::properties::DocumentProperties;
 use crate::registry;
 
-/// Reads a mandatory callback of the plug-in's controller interface: its function and the controller ref.
+/// Reads a mandatory callback of the plug-in's controller interface: its function and the
+/// controller ref.
 macro_rules! callback {
     ($state:expr, $call:expr, $field:ident) => {{
         $state
@@ -33,17 +34,40 @@ macro_rules! callback {
 pub(crate) use callback;
 
 impl Initialized {
-    /// `createDocumentControllerWithDocument`: the plug-in's document controller for a new document.
+    /// Creates the plug-in's controller for a new, empty document.
     ///
-    /// The [`HostServices`] move into the controller, which keeps them until it is destroyed.
+    /// The [`HostServices`] are what the plug-in may call back. They move into the controller and
+    /// stay until it is destroyed. This is `createDocumentControllerWithDocument`.
     ///
     /// # Errors
     ///
-    /// [`Refused`](ErrorKind::Refused) when the plug-in returns null (the services come back in the
-    /// [`CreateError`]); [`Malformed`](ErrorKind::Malformed) for an instance whose `structSize` is below the
-    /// first revision or does not cover the generation's calls, or whose controller ref is null or `-1`
-    /// (the plug-in may still hold the host instance, so it is leaked, but it does not hold the initialization: the
-    /// controller it left is abandoned, never destroyed).
+    /// Returns a [`CreateError`], which gives the services back:
+    ///
+    /// - [`Refused`](ErrorKind::Refused) if the plug-in returns null;
+    /// - [`Malformed`](ErrorKind::Malformed) if what it returns is too short for the ARA version,
+    ///   or has a null or `-1` controller ref;
+    /// - [`InvalidInput`](ErrorKind::InvalidInput) for a name with a NUL.
+    ///
+    /// A plug-in that returns a malformed controller may still hold the host's side, so that is
+    /// leaked and the controller is never destroyed. It does not keep ARA from ending.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::{DocumentProperties, HostServices};
+    ///
+    /// # let main = main_thread();
+    /// # let initialized = initialized(main);
+    /// let services = HostServices::builder(NoAudio).with_model_updates().build();
+    /// let document = DocumentProperties::new().with_name("demo song");
+    /// let controller = initialized.create_controller(main, services, &document)?;
+    /// assert_eq!(controller.generation(), initialized.generation());
+    /// controller.close(main)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn create_controller(
         &self,
         main: MainThreadMarker,
@@ -133,8 +157,9 @@ impl Initialized {
     }
 }
 
-/// `getFactory`: "the static ARA factory that was used to create this controller". A plug-in that answers another
-/// one (or none) is not the plug-in the factory described. The plug-in may omit the call.
+/// `getFactory`: "the static ARA factory that was used to create this controller". A plug-in that
+/// answers another one (or none) is not the plug-in the factory described. The plug-in may omit the
+/// call.
 fn check_factory(
     state: &ControllerState,
     factory: &crate::Factory,
@@ -268,10 +293,50 @@ impl Lifetime {
     }
 }
 
-/// The host's side of the plug-in's document controller.
+/// The plug-in's side of one document: what you change the model and ask the plug-in through.
 ///
-/// `!Send`: the controller and its edit cycles live on the thread that made it, ARA's model thread. See
-/// [`edit`](Self::edit) and [`close`](Self::close) for its life.
+/// [`Initialized::create_controller`] makes it. It stays on the thread that made it (it is
+/// `!Send`), which ARA calls the model thread.
+///
+/// The model changes only inside an edit cycle: [`edit`](Self::edit) gives an [`Edit`] guard that
+/// holds the controller `&mut`. So a change outside a cycle, a second cycle, and saving during one
+/// do not compile.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = empty(main);
+///
+/// let mut edit = controller.edit()?;
+/// edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+/// edit.finish();
+///
+/// // From time to time, let the plug-in report what it did.
+/// controller.notify_model_updates()?;
+/// for event in controller.events() {
+///     println!("{event:?}");
+/// }
+///
+/// controller.close(main)?;
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
+///
+/// # How long it lives
+///
+/// A plug-in instance bound to the controller keeps it alive too, because "rendering the plug-in,
+/// accessing its state or showing its UI is only valid as long as the ARA document controller it
+/// has been bound is still alive". [`close`](Self::close) refuses while one does. Dropping the
+/// handle gives up its share, and the **last** share given up destroys the controller, on the
+/// thread it was made on. Given up elsewhere, the controller leaks and is counted in
+/// [`Counts::leaked_controllers`].
+///
+/// Objects still in the model then are destroyed first, those that depend on others before those
+/// they depend on, inside one edit cycle: "The host must delete all objects associated with the
+/// document graph before making this call" (`destroyDocumentController`).
 pub struct DocumentController {
     pub(crate) state: Arc<ControllerState>,
     #[allow(
@@ -280,8 +345,8 @@ pub struct DocumentController {
     )]
     main: MainThreadMarker,
     released: bool,
-    /// A raw pointer: what makes the handle `!Send`, held as a field and not as `PhantomData` so that the
-    /// compiler's error names this crate's type and not a std source file.
+    /// A raw pointer: what makes the handle `!Send`, kept as a field and not as `PhantomData` so
+    /// that the compiler's error names this crate's type and not a std source file.
     _not_send: *const (),
 }
 
@@ -295,27 +360,43 @@ impl std::fmt::Debug for DocumentController {
 }
 
 impl DocumentController {
-    /// The plug-in's factory (`getFactory`).
+    /// Returns the plug-in's factory.
     #[must_use]
     pub fn factory(&self) -> &crate::Factory {
         &self.state.factory
     }
 
-    /// The generation the controller speaks.
+    /// Returns the version of ARA the controller speaks.
     #[must_use]
     pub fn generation(&self) -> crate::Generation {
         self.state.generation
     }
 
-    /// `beginEditing`: opens an edit cycle. Dropping the guard ends it (`endEditing`), also during an unwind;
-    /// [`Edit::finish`] ends it and calls `notifyModelUpdates` right after. A long `endEditing` is not a hang:
-    /// the plug-in applies the cycle's changes in it.
+    /// Opens an edit cycle, in which the model can be changed (`beginEditing`).
+    ///
+    /// Dropping the [`Edit`] guard ends the cycle, also while unwinding from a panic.
+    /// [`Edit::finish`] ends it and collects the plug-in's notices at once. Ending a cycle may take
+    /// long: the plug-in applies the changes then.
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while the controller shows an open cycle or an open content reader (a guard was
-    /// forgotten),
-    /// [`Gone`](ErrorKind::Gone) for a controller that is closing.
+    /// Returns [`Busy`](ErrorKind::Busy) while a cycle or a content reader is still open (a guard
+    /// was forgotten), and [`Gone`](ErrorKind::Gone) for a controller that is closing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// {
+    ///     let mut edit = controller.edit()?;
+    ///     edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+    /// } // the cycle ends here
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn edit(&mut self) -> Result<Edit<'_>, Error> {
         const CALL: &str = "begin editing";
         let state = &self.state;
@@ -344,8 +425,11 @@ impl DocumentController {
         })
     }
 
-    /// The guard of the cycle an [`Edit::suspend`] left open; `None` when no cycle is open, or the controller
-    /// is closing.
+    /// Returns the guard of a cycle that [`Edit::suspend`] left open.
+    ///
+    /// Returns `None` if no cycle is open, or the controller is closing.
+    ///
+    /// See [`Edit::suspend`] for an example.
     #[must_use = "dropping the guard ends the cycle"]
     pub fn resume_edit(&mut self) -> Option<Edit<'_>> {
         if !self.state.edit_cycle.is_open() || self.state.ensure_open("resume editing").is_err() {
@@ -357,13 +441,34 @@ impl DocumentController {
         })
     }
 
-    /// `notifyModelUpdates`: lets the plug-in tell the host what changed (drained with
-    /// [`events`](Self::events) and [`take_notices`](Self::take_notices)). It is the app's periodic duty:
-    /// "must be called periodically by the host whenever not editing nor restoring the document".
+    /// Lets the plug-in tell the host what it has changed (`notifyModelUpdates`).
+    ///
+    /// The plug-in reports only during this call. Read the reports with [`events`](Self::events)
+    /// and [`take_notices`](Self::take_notices). Call it regularly, for instance on a timer: the
+    /// header says it "must be called periodically by the host whenever not editing nor restoring
+    /// the document".
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while an edit cycle is open.
+    /// Returns [`Busy`](ErrorKind::Busy) while an edit cycle is open.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.notify_model_updates()?;
+    /// assert_eq!(controller.events().next(), None); // this plug-in changed nothing
+    ///
+    /// controller.edit()?.suspend();
+    /// assert_eq!(controller.notify_model_updates().unwrap_err().kind(), ErrorKind::Busy);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn notify_model_updates(&mut self) -> Result<(), Error> {
         const CALL: &str = "notify model updates";
         self.state.ensure_open(CALL)?;
@@ -377,36 +482,75 @@ impl DocumentController {
         self.state.notify()
     }
 
-    /// The counts of this controller.
+    /// Returns what has gone wrong so far, as counts. See [`Counts`].
     #[must_use]
     pub fn counts(&self) -> Counts {
         self.state.counters.snapshot()
     }
 
-    /// The levels that changed since the last call.
+    /// Takes the progress and failures reported since the last call. See [`Notices`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.notify_model_updates()?;
+    /// assert!(controller.take_notices().is_empty());
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the notices are taken: dropping them loses the changes"]
     pub fn take_notices(&mut self) -> Notices {
         self.state.pending.lock().take_notices()
     }
 
-    /// The events the plug-in sent, oldest first, taken as they are iterated (as
-    /// [`Receiver::try_iter`](std::sync::mpsc::Receiver::try_iter) leaves the rest queued).
+    /// Returns the changes and requests the plug-in sent, oldest first, removing each as it is
+    /// read.
     ///
-    /// Notifications of one object are coalesced into one event (the union of the ranges, the intersection of
-    /// the "remains unchanged" flags). A dirty event is never lost for a live object; an object the host
-    /// destroyed itself (`destroy_audio_source`, `destroy_audio_modification`, `destroy_playback_region`) has
-    /// no pending event, because the host made that change.
+    /// What is not read stays queued, as with
+    /// [`Receiver::try_iter`](std::sync::mpsc::Receiver::try_iter).
+    ///
+    /// Several reports about one object become one event, with the union of their ranges and only
+    /// the "unchanged" flags that all of them had. A change to a live object is never lost.
+    /// Destroying an object removes its pending event, since you made that change yourself.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::Event;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.notify_model_updates()?;
+    /// for event in controller.events() {
+    ///     match event {
+    ///         Event::DocumentDataChanged => println!("save the project again"),
+    ///         other => println!("{other:?}"),
+    ///     }
+    /// }
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn events(&mut self) -> Events<'_> {
         Events { state: &self.state }
     }
 
-    /// The handle a render thread holds for the head and tail time of the playback region `id`: see
-    /// [`HeadTailTimes`].
+    /// Returns a handle for an audio thread to ask how long the region `id` sounds before and after
+    /// itself.
+    ///
+    /// See [`HeadTailTimes`], which has an example.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
-    /// [`Malformed`](ErrorKind::Malformed) when the plug-in has no `getPlaybackRegionHeadAndTailTime`.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
+    /// [`Malformed`](ErrorKind::Malformed) if the plug-in has no
+    /// `getPlaybackRegionHeadAndTailTime`, and [`Gone`](ErrorKind::Gone) for a controller that is
+    /// closing.
     pub fn head_tail_times(
         &self,
         id: crate::value::PlaybackRegionId,
@@ -431,22 +575,32 @@ impl DocumentController {
         ))
     }
 
-    /// Destroys the controller (leftover objects first, leaf-first) and releases the initialization.
+    /// Destroys the controller, and the model objects still in it, and returns its final
+    /// [`Counts`].
     ///
-    /// `main` is the proof that this runs on the main thread (the marker of the thread the controller was
-    /// made on); nothing of it is stored.
+    /// `main` shows that the call is on the main thread; it is not stored.
     ///
-    /// The app must stop rendering a bound instance before it closes: the binding cannot gate the format's
-    /// `process`.
-    ///
-    /// Waits for the [`HeadTailTimes`] asks already inside the plug-in (unbounded only by the plug-in's own
-    /// call); none follows.
-    ///
-    /// Gives the controller's final [`Counts`], including what the shutdown itself counted.
+    /// Stop rendering every bound plug-in instance first: this crate cannot stop the format's
+    /// processing. The call waits for [`HeadTailTimes`] calls already inside the plug-in, and no
+    /// later one reaches it.
     ///
     /// # Errors
     ///
-    /// The controller back with [`Busy`](ErrorKind::Busy) while a bound plug-in instance is kept.
+    /// Returns the controller back, with [`Busy`](ErrorKind::Busy), while a bound plug-in instance
+    /// keeps it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let controller = song(main)?;
+    /// let counts = controller.close(main)?;
+    /// assert_eq!(counts.panics, 0);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn close(mut self, main: MainThreadMarker) -> Result<Counts, CloseError> {
         let _ = main;
         if !self.state.lifetime.has_one_holder() {
@@ -473,12 +627,38 @@ impl Drop for DocumentController {
     }
 }
 
-/// An open edit cycle (`beginEditing` .. `endEditing`). The model changes are its methods; see
-/// [`DocumentController::edit`].
+/// An open edit cycle: the model is changed through its methods.
 ///
-/// The guard holds the controller `&mut`, so nothing else touches it meanwhile; it can be held across
-/// frames. `mem::forget` of it leaks (the plug-in stays inside `beginEditing`) and every later cycle answers
-/// `Busy`.
+/// [`DocumentController::edit`] makes it, and dropping it ends the cycle (`endEditing`). It holds
+/// the controller `&mut`, so nothing else touches the controller meanwhile. It can be kept across
+/// frames of your user interface.
+///
+/// `mem::forget` of it is safe Rust and leaks: the plug-in stays inside the cycle. Later calls to
+/// [`edit`](DocumentController::edit) and
+/// [`notify_model_updates`](DocumentController::notify_model_updates) then return
+/// [`Busy`](ErrorKind::Busy), and closing or dropping the controller ends the cycle.
+///
+/// A create call that fails leaves nothing behind, so its ids can be used again.
+///
+/// The create, update and destroy methods are listed below; the crate page builds an
+/// [arrangement](crate#examples) with them.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = empty(main);
+/// let mut edit = controller.edit()?;
+/// edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+/// let vocals = RegionSequenceProperties::new(SONG).with_name("Vocals");
+/// edit.create_region_sequence(VOCALS, &vocals)?;
+/// // Dropping the guard ends the cycle.
+/// drop(edit);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[must_use = "dropping the cycle ends it"]
 pub struct Edit<'c> {
     pub(crate) controller: &'c mut DocumentController,
@@ -492,18 +672,56 @@ impl std::fmt::Debug for Edit<'_> {
 }
 
 impl Edit<'_> {
-    /// Gives the guard up and leaves the cycle open, for an app that is handed the calls of one cycle one at a
-    /// time and cannot keep a borrow of the controller between them, such as one that receives them from
-    /// another process. [`DocumentController::resume_edit`] gives the guard again.
+    /// Lets go of the guard and leaves the cycle open.
     ///
-    /// Until the cycle ends the controller is as inside it: [`edit`](DocumentController::edit) and what needs
-    /// no open cycle answer [`Busy`](ErrorKind::Busy). Dropping or closing the controller ends it.
+    /// For an application that receives the calls of one cycle one at a time, such as from another
+    /// process, and so cannot keep the guard. [`DocumentController::resume_edit`] gives it back.
+    /// Until then the controller is as during the cycle. Dropping or closing the controller ends
+    /// it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+    /// edit.suspend();
+    ///
+    /// // Later, on the next message:
+    /// let edit = controller.resume_edit().expect("the cycle is still open");
+    /// edit.finish();
+    /// assert!(controller.resume_edit().is_none());
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn suspend(mut self) {
         self.ended = true;
     }
 
-    /// `endEditing`, then `notifyModelUpdates` right after, as the header asks of a host that reads content
-    /// ("within the same undo frame"). Dropping the guard instead ends the cycle only.
+    /// Ends the cycle and then collects the plug-in's notices
+    /// ([`notify_model_updates`](DocumentController::notify_model_updates)).
+    ///
+    /// The header asks this of a host that reads content, "within the same undo frame". Dropping
+    /// the guard only ends the cycle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+    /// edit.finish();
+    /// // The plug-in's notices of this cycle are already collected.
+    /// println!("{}", controller.events().count());
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn finish(mut self) {
         self.end();
         // The plug-in gives no refusal; a panic is counted in `counts().panics`.
@@ -575,8 +793,8 @@ impl ControllerState {
         }
     }
 
-    /// Ends a pending cycle, destroys the leftover objects leaf-first inside one cycle, destroys the
-    /// controller and releases the initialization.
+    /// Ends a pending cycle, destroys the leftover objects leaf-first inside one cycle, destroys
+    /// the controller and releases the initialization.
     fn shutdown(&self) {
         if self.instance.get().is_some() {
             // The plug-in destroys its readers when access to a source is disabled, before the source goes:
@@ -650,7 +868,7 @@ impl ControllerState {
         if let Ok((_, destroy)) = callback!(self, CALL, destroyPlaybackRegion) {
             for r in regions {
                 let _ = self.call(CALL, || {
-                    // SAFETY: the plug-in's function and a ref it gave and the tables still held, destroyed
+                    // SAFETY: the plug-in's function and a ref it gave and the tables still had, destroyed
                     // once, in reverse dependency order, inside the cycle begun above.
                     unsafe { destroy(controller, from_raw(r)) }
                 });
@@ -659,7 +877,7 @@ impl ControllerState {
         if let Ok((_, destroy)) = callback!(self, CALL, destroyAudioModification) {
             for r in modifications {
                 let _ = self.call(CALL, || {
-                    // SAFETY: the plug-in's function and a ref it gave and the tables still held, destroyed
+                    // SAFETY: the plug-in's function and a ref it gave and the tables still had, destroyed
                     // once, in reverse dependency order, inside the cycle begun above.
                     unsafe { destroy(controller, from_raw(r)) }
                 });
@@ -668,7 +886,7 @@ impl ControllerState {
         if let Ok((_, destroy)) = callback!(self, CALL, destroyAudioSource) {
             for r in sources {
                 let _ = self.call(CALL, || {
-                    // SAFETY: the plug-in's function and a ref it gave and the tables still held, destroyed
+                    // SAFETY: the plug-in's function and a ref it gave and the tables still had, destroyed
                     // once, in reverse dependency order, inside the cycle begun above.
                     unsafe { destroy(controller, from_raw(r)) }
                 });
@@ -677,7 +895,7 @@ impl ControllerState {
         if let Ok((_, destroy)) = callback!(self, CALL, destroyRegionSequence) {
             for r in sequences {
                 let _ = self.call(CALL, || {
-                    // SAFETY: the plug-in's function and a ref it gave and the tables still held, destroyed
+                    // SAFETY: the plug-in's function and a ref it gave and the tables still had, destroyed
                     // once, in reverse dependency order, inside the cycle begun above.
                     unsafe { destroy(controller, from_raw(r)) }
                 });
@@ -686,7 +904,7 @@ impl ControllerState {
         if let Ok((_, destroy)) = callback!(self, CALL, destroyMusicalContext) {
             for r in contexts {
                 let _ = self.call(CALL, || {
-                    // SAFETY: the plug-in's function and a ref it gave and the tables still held, destroyed
+                    // SAFETY: the plug-in's function and a ref it gave and the tables still had, destroyed
                     // once, in reverse dependency order, inside the cycle begun above.
                     unsafe { destroy(controller, from_raw(r)) }
                 });
@@ -725,7 +943,8 @@ mod tests {
         }
     }
 
-    /// A controller over the C test plug-in. The plug-in's state is global: nextest runs one test per process.
+    /// A controller over the C test plug-in. The plug-in's state is global: nextest runs one test
+    /// per process.
     fn controller() -> (Initialized, DocumentController, MainThreadMarker) {
         // SAFETY: the test thread is the model thread of the controller it makes.
         let main = unsafe { MainThreadMarker::new_unchecked() };

@@ -11,11 +11,33 @@ use crate::factory::Companion;
 use crate::table::Handle;
 use crate::value::{PlaybackRegionId, RegionSequenceId};
 
-/// Which playback regions a plug-in instance renders, for a playback renderer role.
+/// The playback regions that one plug-in instance plays.
 ///
-/// The view borrows the plug-in in its not-active type for as long as it lives (see the module docs of `roles`), so
-/// the plug-in cannot be activated while it does. Made by `clap::playback_renderer` and `vst3::playback_renderer`.
+/// In the arrangement, the instance on the vocal track is given the chorus: from then on its output
+/// carries the edited take where the region lies in the song.
 ///
+/// "These calls must only be made when the plug-in is not in render-state" (`ARAInterface.h` line
+/// 3484). So the view borrows the not-active plug-in for as long as it lives, and the plug-in
+/// cannot be activated meanwhile. `playback_renderer` in the `clap`, `vst3` or `au` module makes
+/// it.
+///
+/// Read the plug-in's latency again after the first region is added: what it reports before the
+/// bind can differ (the ARA SDK's documentation, section "Rendering").
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::{Error, PlaybackRegionId, PlaybackRenderer};
+///
+/// fn replace(
+///     mut renderer: PlaybackRenderer<'_>,
+///     old: PlaybackRegionId,
+///     new: PlaybackRegionId,
+/// ) -> Result<(), Error> {
+///     renderer.remove_region(old)?;
+///     renderer.add_region(new)
+/// }
+/// ```
 pub struct PlaybackRenderer<'a> {
     bound: &'a mut ExtensionInstance,
     _plugin: PhantomData<&'a mut ()>,
@@ -28,13 +50,13 @@ impl std::fmt::Debug for PlaybackRenderer<'_> {
 }
 
 impl<'a> PlaybackRenderer<'a> {
-    /// Called by the glue's `playback_renderer_*`, from the `&'a mut` of a not-active plug-in it holds (`borrow`
-    /// stands for it), with that plug-in's companion API and id.
+    /// Called by the glue's `playback_renderer_*`, from the `&'a mut` of a not-active plug-in it
+    /// holds (`borrow` stands for it), with that plug-in's companion API and id.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made for or
-    /// the role was not assigned, [`Gone`](ErrorKind::Gone) for a destroyed instance.
+    /// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the instance `bound` was made
+    /// for or the role was not assigned, [`Gone`](ErrorKind::Gone) for a destroyed instance.
     pub(crate) fn new(
         bound: &'a mut ExtensionInstance,
         companion: Companion,
@@ -61,13 +83,17 @@ impl<'a> PlaybackRenderer<'a> {
         })
     }
 
-    /// `addPlaybackRegion`: the instance renders `id` from now on.
+    /// Gives the instance a region to play (`addPlaybackRegion`).
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer holds already,
+    /// Returns [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer has already, and
     /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// See [`PlaybackRenderer`] for an example.
     pub fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "add a playback region to a playback renderer";
         let instance = self.bound.live(CALL)?;
@@ -88,12 +114,16 @@ impl<'a> PlaybackRenderer<'a> {
         called
     }
 
-    /// `removePlaybackRegion`: the instance stops rendering `id`.
+    /// Takes a region from the instance, which stops playing it (`removePlaybackRegion`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer does not hold,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer does not have,
+    /// and [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// See [`PlaybackRenderer`] for an example.
     pub fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "remove a playback region from a playback renderer";
         let instance = self.bound.live(CALL)?;
@@ -124,7 +154,23 @@ fn playback_of(
         .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
 }
 
-/// The regions or sequences an editor renderer holds: `regions` and `sequences` are never both in use.
+/// What the instance lets the user preview from its editor window: playback regions, or whole
+/// region sequences (tracks).
+///
+/// An instance has one kind or the other: "hosts should not mix both types of call on a single
+/// plug-in instance" (`ARAInterface.h` line 3537), and a mix is refused. The host can make these
+/// calls "while the plug-in is in render-state" (line 3542), that is, while it is active.
+/// [`ExtensionInstance::editor_renderer`] makes the view.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_ara::{EditorRenderer, Error, RegionSequenceId};
+///
+/// fn preview_track(mut renderer: EditorRenderer<'_>, vocals: RegionSequenceId) -> Result<(), Error> {
+///     renderer.add_sequence(vocals)
+/// }
+/// ```
 pub struct EditorRenderer<'a> {
     pub(super) bound: &'a mut ExtensionInstance,
 }
@@ -147,14 +193,22 @@ impl EditorRenderer<'_> {
             .ok_or_else(|| Error::in_call(ErrorKind::Gone, call, "the bind did not finish"))
     }
 
-    /// `addPlaybackRegion` of the editor renderer.
+    /// Adds a playback region to preview (`addPlaybackRegion`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when the renderer holds sequences ("Hosts should not mix both
-    /// types of call on a single plug-in instance") or holds the region already,
-    /// [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) when the renderer has sequences or has the
+    /// region already, [`NotFound`](ErrorKind::NotFound) for a region the controller does not hold,
+    /// and [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn add(mut renderer: tutti_ara::EditorRenderer<'_>) -> Result<(), tutti_ara::Error> {
+    /// renderer.add_region(tutti_ara::PlaybackRegionId::new(1))?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn add_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "add a playback region to an editor renderer";
         let instance = self.bound.live(CALL)?;
@@ -180,12 +234,21 @@ impl EditorRenderer<'_> {
         called
     }
 
-    /// `removePlaybackRegion` of the editor renderer.
+    /// Removes a previewed playback region (`removePlaybackRegion`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer does not hold,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a region this renderer does not have,
+    /// and [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn remove(mut renderer: tutti_ara::EditorRenderer<'_>) -> Result<(), tutti_ara::Error> {
+    /// renderer.remove_region(tutti_ara::PlaybackRegionId::new(1))?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn remove_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "remove a playback region from an editor renderer";
         let instance = self.bound.live(CALL)?;
@@ -202,13 +265,18 @@ impl EditorRenderer<'_> {
         called
     }
 
-    /// `addRegionSequence` of the editor renderer.
+    /// Adds a whole region sequence to preview (`addRegionSequence`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when the renderer holds playback regions or holds the sequence
-    /// already, [`NotFound`](ErrorKind::NotFound) for a sequence the controller does not hold,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) when the renderer has playback regions or
+    /// has the sequence already, [`NotFound`](ErrorKind::NotFound) for a sequence the controller
+    /// does not hold, and [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing
+    /// controller.
+    ///
+    /// # Examples
+    ///
+    /// See [`EditorRenderer`] for an example.
     pub fn add_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         const CALL: &str = "add a region sequence to an editor renderer";
         let instance = self.bound.live(CALL)?;
@@ -257,12 +325,21 @@ impl EditorRenderer<'_> {
         called
     }
 
-    /// `removeRegionSequence` of the editor renderer.
+    /// Removes a previewed region sequence (`removeRegionSequence`).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a sequence this renderer does not hold,
-    /// [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a sequence this renderer does not
+    /// have, and [`Gone`](ErrorKind::Gone) for a destroyed instance or a closing controller.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn remove(mut renderer: tutti_ara::EditorRenderer<'_>) -> Result<(), tutti_ara::Error> {
+    /// renderer.remove_sequence(tutti_ara::RegionSequenceId::new(1))?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn remove_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         const CALL: &str = "remove a region sequence from an editor renderer";
         let instance = self.bound.live(CALL)?;
@@ -315,7 +392,8 @@ fn refuse_mix(
     }
 }
 
-/// Finds the live region `id` and records the membership (and the count that makes its destroy `Busy`).
+/// Finds the live region `id` and records the membership (and the count that makes its destroy
+/// `Busy`).
 fn take_region(
     instance: &Instance,
     id: PlaybackRegionId,
@@ -402,8 +480,9 @@ fn give_back_sequence(instance: &Instance, handle: Handle) {
 
 #[cfg(all(feature = "au", target_os = "macos"))]
 impl Instance {
-    /// Takes every region and sequence off the renderers of a plug-in that is alive and never used again: "The playback
-    /// region must no longer be referred to by any plug-in extension" when it is destroyed (`ARAInterface.h`).
+    /// Takes every region and sequence off the renderers of a plug-in that is alive and never used
+    /// again: "The playback region must no longer be referred to by any plug-in extension" when it
+    /// is destroyed (`ARAInterface.h`).
     ///
     /// Call it on the model thread, with the plug-in not active.
     pub(crate) fn take_from_renderers(&self) {

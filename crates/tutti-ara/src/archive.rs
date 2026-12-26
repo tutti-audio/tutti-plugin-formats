@@ -17,20 +17,55 @@ use crate::value::{AudioModificationId, AudioSourceId, PersistentId, PersistentI
 pub(crate) use callbacks::{ARCHIVING, ArchiveSlot};
 use callbacks::{Failure, Io, Mode, Operation, ReadIo, WriteIo};
 
-/// What the app keeps beside the archive it stored.
+/// What to keep beside an archive you stored.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use std::io::Cursor;
+///
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// let info = controller.store(Cursor::new(Vec::new()), None)?;
+/// // Keep both in your project file, beside the archive's bytes.
+/// println!("{} bytes of {}", info.bytes, info.document_archive_id);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArchiveInfo {
     /// How many bytes the plug-in wrote: the high-water mark of its writes.
     pub bytes: u64,
-    /// The factory's `documentArchiveID` at the time: "the host must store it alongside the raw archive bytes".
+    /// The factory's `documentArchiveID` at the time: "the host must store it alongside the raw
+    /// archive bytes".
     pub document_archive_id: PersistentIdBuf,
 }
 
-/// What the app keeps beside the audio file chunk it stored with
-/// [`store_audio_file_chunk`](DocumentController::store_audio_file_chunk): the values of the chunk's iXML
-/// entry that come from the plug-in or the model, and the length of its `archiveData`.
+/// What to keep beside an audio file chunk you stored with
+/// [`store_audio_file_chunk`](DocumentController::store_audio_file_chunk).
+///
+/// These are the values of the chunk's iXML entry that come from the plug-in or the model, and the
+/// length of its `archiveData`.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// let chunk = controller.store_audio_file_chunk(std::io::Cursor::new(Vec::new()), TAKE)?;
+/// // The values of the iXML entry.
+/// println!("documentArchiveID {}", chunk.document_archive_id);
+/// println!("persistentID {}", chunk.persistent_id);
+/// println!("openAutomatically {}", chunk.open_automatically);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -38,20 +73,40 @@ pub struct ChunkInfo {
     /// How many bytes the plug-in wrote: the high-water mark of its writes.
     pub bytes: u64,
     /// The `documentArchiveID` the plug-in chose: "likely one of the
-    /// [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) rather than the
-    /// [`document_archive_id`](crate::FactoryInfo::document_archive_id)". The chunk's `documentArchiveID`
-    /// element, and the id [`Edit::restore`] takes back.
+    /// [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids)
+    /// rather than the [`document_archive_id`](crate::FactoryInfo::document_archive_id)". The
+    /// chunk's `documentArchiveID` element, and the id [`Edit::restore`] takes back.
     pub document_archive_id: PersistentIdBuf,
-    /// Whether the chunk's `openAutomatically` element is set: the host loads the archive into a new audio
-    /// source, audio modification and playback region when the file is added, without waiting for the user.
+    /// Whether the chunk's `openAutomatically` element is set: the host loads the archive into a
+    /// new audio source, audio modification and playback region when the file is added, without
+    /// waiting for the user.
     pub open_automatically: bool,
-    /// The persistent id of the audio source the archive was made from: the chunk's `persistentID` element,
-    /// the key the plug-in finds its target by when the chunk is restored.
+    /// The persistent id of the audio source the archive was made from: the chunk's `persistentID`
+    /// element, the key the plug-in finds its target by when the chunk is restored.
     pub persistent_id: PersistentIdBuf,
 }
 
-/// Which objects `store` writes (`ARAStoreObjectsFilter`). `None` for the whole graph is the call without a
-/// filter; an empty filter stores nothing of the objects.
+/// Chooses which objects [`store`](DocumentController::store) writes (`ARAStoreObjectsFilter`).
+///
+/// Passing no filter stores the whole model. An empty filter stores no object.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use std::io::Cursor;
+/// use tutti_ara::StoreFilter;
+///
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// // Only the vocal take and its edit, to copy them to another song.
+/// let filter = StoreFilter::new().with_source(TAKE).with_modification(TUNED);
+/// let mut archive = Cursor::new(Vec::new());
+/// controller.store(&mut archive, Some(&filter))?;
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StoreFilter {
@@ -61,28 +116,42 @@ pub struct StoreFilter {
 }
 
 impl StoreFilter {
-    /// A filter that stores no object and no document data.
+    /// Creates a filter that stores no object and no document data.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Whether the plug-in includes its private, opaque document state: false for copy and paste between
-    /// documents; true when the app splits one document into partial archives.
+    /// Sets whether the plug-in includes its private, opaque state of the document.
+    ///
+    /// Use `false` to copy and paste between documents, and `true` when you split one document into
+    /// partial archives.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::StoreFilter;
+    ///
+    /// assert_ne!(StoreFilter::new(), StoreFilter::new().with_document_data(true));
+    /// ```
     #[must_use]
     pub fn with_document_data(mut self, document_data: bool) -> Self {
         self.document_data = document_data;
         self
     }
 
-    /// Stores this audio source.
+    /// Adds this audio source to what is stored.
+    ///
+    /// See [`StoreFilter`] for an example.
     #[must_use]
     pub fn with_source(mut self, source: AudioSourceId) -> Self {
         self.sources.push(source);
         self
     }
 
-    /// Stores this audio modification.
+    /// Adds this audio modification to what is stored.
+    ///
+    /// See [`StoreFilter`] for an example.
     #[must_use]
     pub fn with_modification(mut self, modification: AudioModificationId) -> Self {
         self.modifications.push(modification);
@@ -90,12 +159,26 @@ impl StoreFilter {
     }
 }
 
-/// Which archived states `restore` injects into the graph (`ARARestoreObjectsFilter`), by the persistent id they
-/// were archived under and the object that takes them now.
+/// Chooses which saved states [`restore`](Edit::restore) loads, and into which objects
+/// (`ARARestoreObjectsFilter`).
 ///
-/// The header's rules for partial archives are checked at the call: persistent ids are unique, a modification
-/// is restored by a call that also restores its audio source or after one that did, and the archive saved with
-/// document data is restored last of a cycle.
+/// Each entry names a state by the [`PersistentId`] it was saved under and the object that takes it
+/// now, so saved edits can go into a new copy of a recording.
+///
+/// The header's rules for partial archives are checked at the call: persistent ids are unique, a
+/// modification is restored by a call that restores its audio source or after one that did, and the
+/// archive saved with document data is restored last in an edit cycle.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{AudioModificationId, AudioSourceId, PersistentId, RestoreFilter};
+///
+/// let filter = RestoreFilter::new()
+///     .with_source(PersistentId::try_from("vocal-take-1")?, AudioSourceId::new(7))
+///     .with_modification(PersistentId::try_from("vocal-take-1-tuned")?, AudioModificationId::new(7));
+/// # Ok::<(), tutti_ara::PersistentIdError>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RestoreFilter {
@@ -105,28 +188,41 @@ pub struct RestoreFilter {
 }
 
 impl RestoreFilter {
-    /// A filter that restores nothing.
+    /// Creates a filter that restores nothing.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Whether the plug-in restores its private document state. The archive saved with it must be restored last
-    /// in the cycle.
+    /// Sets whether the plug-in restores its private state of the document.
+    ///
+    /// The archive saved with it must be restored last in the cycle.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::RestoreFilter;
+    ///
+    /// assert_ne!(RestoreFilter::new(), RestoreFilter::new().with_document_data(true));
+    /// ```
     #[must_use]
     pub fn with_document_data(mut self, document_data: bool) -> Self {
         self.document_data = document_data;
         self
     }
 
-    /// Restores the state archived under `archived` into `current`.
+    /// Restores the state saved under `archived` into the source `current`.
+    ///
+    /// See [`RestoreFilter`] for an example.
     #[must_use]
     pub fn with_source(mut self, archived: PersistentId<'_>, current: AudioSourceId) -> Self {
         self.sources.push((archived.to_owned_id(), current));
         self
     }
 
-    /// Restores the state archived under `archived` into `current`.
+    /// Restores the state saved under `archived` into the modification `current`.
+    ///
+    /// See [`RestoreFilter`] for an example.
     #[must_use]
     pub fn with_modification(
         mut self,
@@ -157,8 +253,8 @@ fn host_assert(state: &ControllerState, text: &std::ffi::CStr) {
     crate::assertion::host_assert(state.generation, sys::kARAAssertInvalidArgument, text);
 }
 
-/// Runs one operation: opens the slot for `operation`, makes the call, closes the slot and gives the failure
-/// of the stream, if any, as the result.
+/// Runs one operation: opens the slot for `operation`, makes the call, closes the slot and gives
+/// the failure of the stream, if any, as the result.
 fn run(
     state: &ControllerState,
     call: &'static str,
@@ -209,26 +305,67 @@ fn not_found(call: &'static str, what: &str, id: u64) -> Error {
 }
 
 impl DocumentController {
-    /// `storeObjectsToArchive`: the plug-in writes its archive of the document, or of the objects of `filter`, to
-    /// `sink`. "Archives may only be created from documents that are not being currently edited": the call
-    /// takes the controller `&mut`, which an [`Edit`] holds. Call
-    /// [`notify_model_updates`](Self::notify_model_updates) first, from the same stack frame, so the app
-    /// knows what changed since the last archive.
+    /// Saves the plug-in's state of the document to `sink` (`storeObjectsToArchive`).
     ///
-    /// The plug-in may write from any thread of its own while the call runs, and a stashed archive ref is dead
-    /// when it returns. `sink` is written as the plug-in writes and flushed at the end; after an error it may
-    /// hold part of an archive.
+    /// This is what to keep in your project file: the plug-in's edits, as opaque bytes. With a
+    /// [`StoreFilter`] only some objects are written; `None` writes all of it. Keep the returned
+    /// [`ArchiveInfo`] beside the bytes.
     ///
-    /// The archive's positions are the stream's absolute positions from 0: the binding seeks to the plug-in's
-    /// position with `SeekFrom::Start` and ignores where the stream stood when the call began, so a stream that
-    /// is to hold more than the archive is the caller's to slice. A range the plug-in skips reads back as zeros.
+    /// Call [`notify_model_updates`](Self::notify_model_updates) just before, so that you know what
+    /// changed since the last save. "Archives may only be created from documents that are not being
+    /// currently edited": the call takes the controller `&mut`, which an [`Edit`] holds.
+    ///
+    /// The plug-in may write from any thread of its own while the call runs. The archive's
+    /// positions are the stream's own positions from 0: the call seeks with `SeekFrom::Start`,
+    /// whatever position the stream had, so give it a stream to itself. A range the plug-in skips
+    /// reads back as zeros. The stream is flushed at the end, and after an error it may hold part
+    /// of an archive.
+    ///
+    /// The header names no thread for these calls, so one from any thread not marked as an audio
+    /// thread is answered. Calls take turns on the stream; one that finds it busy is refused and
+    /// counted in
+    /// [`Counts::concurrent_archive_calls`](crate::Counts::concurrent_archive_calls). A call that
+    /// arrives after `store` returned is refused without touching your stream, and counted in
+    /// [`late_archive_calls`](crate::Counts::late_archive_calls). [`restore`](Edit::restore) treats
+    /// its stream the same way.
+    ///
+    /// The first failure of the stream (an `io::Error`, or a panic of yours) is kept, every later
+    /// call of the plug-in is refused, and the error returned carries it. A read past the end of an
+    /// archive is refused too; the header calls it "a programming error (and should thus be
+    /// asserted by the host)", so it raises the host's own assert `InvalidArgument`, counted in
+    /// [`Initialized::assertions`](crate::Initialized::assertions).
     ///
     /// # Errors
     ///
-    /// [`Busy`](ErrorKind::Busy) while a content reader is open (a forgotten guard) or an edit cycle is,
-    /// [`NotFound`](ErrorKind::NotFound) for an object of the filter the controller does not hold,
-    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
-    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`.
+    /// Returns
+    ///
+    /// - [`Busy`](ErrorKind::Busy) while a content reader or an edit cycle is open;
+    /// - [`NotFound`](ErrorKind::NotFound) for an object of the filter the controller does not
+    ///   hold;
+    /// - [`Io`](ErrorKind::Io) if the stream failed, with the `io::Error` as the source, or
+    ///   [`Panicked`](ErrorKind::Panicked) if it panicked;
+    /// - [`Refused`](ErrorKind::Refused) if the plug-in answered no.
+    ///
+    /// # Examples
+    ///
+    /// Saving, then loading the bytes into the same model:
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use std::io::Cursor;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.notify_model_updates()?;
+    /// let mut archive = Cursor::new(Vec::new());
+    /// let info = controller.store(&mut archive, None)?;
+    /// assert_eq!(info.bytes, archive.get_ref().len() as u64);
+    /// let format = controller.factory().info().document_archive_id();
+    /// assert_eq!(info.document_archive_id.as_str(), format);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn store(
         &mut self,
         mut sink: impl Write + Seek + Send,
@@ -317,17 +454,17 @@ impl DocumentController {
 }
 
 impl DocumentController {
-    /// `storeAudioSourceToAudioFileChunk`: the plug-in writes an archive of `source` suitable for the audio
-    /// file's ARA chunk to `sink`, and says which `documentArchiveID` it chose and whether the chunk opens
-    /// automatically. "Archives may only be created from documents that are not being currently edited": as
-    /// [`store`](Self::store), the call takes the controller `&mut`, which an [`Edit`] holds.
+    /// Saves the plug-in's state of one recording, to put inside the audio file
+    /// (`storeAudioSourceToAudioFileChunk`).
     ///
-    /// `sink` is written and flushed as by [`store`](Self::store); after an error it may hold part of an
-    /// archive.
+    /// A file that carries it opens with its edits in any host that knows ARA. This crate writes no
+    /// file and no XML: `sink` receives the raw archive, which is the chunk's `archiveData` element
+    /// before Base64. It is written and flushed as by [`store`](Self::store).
     ///
-    /// The binding writes no file and no XML. `sink` receives the raw archive: the bytes of the chunk's
-    /// `archiveData` element, before Base64. What the app puts in the iXML entry (`ARAAudioFileChunks.h`,
-    /// under `<ARA><audioSources><audioSource>`):
+    /// # What goes in the file
+    ///
+    /// The entry is in the file's iXML, under `<ARA><audioSources><audioSource>`
+    /// (`ARAAudioFileChunks.h`):
     ///
     /// | element | from |
     /// |---|---|
@@ -335,53 +472,60 @@ impl DocumentController {
     /// | `openAutomatically` | [`ChunkInfo::open_automatically`] |
     /// | `persistentID` | [`ChunkInfo::persistent_id`] |
     /// | `archiveData` | the bytes in `sink`, Base64 |
-    /// | `suggestedPlugIn` | [`FactoryInfo::plug_in_name`](crate::FactoryInfo::plug_in_name), `lowestSupportedVersion` (the app's choice, as the chunk's author; [`FactoryInfo::version`](crate::FactoryInfo::version) is the plug-in's own), [`manufacturer_name`](crate::FactoryInfo::manufacturer_name), [`information_url`](crate::FactoryInfo::information_url) |
-    /// | `createDistinctAudioModification` | the app's (the plug-in does not say) |
+    /// | `suggestedPlugIn` | [`FactoryInfo::plug_in_name`](crate::FactoryInfo::plug_in_name), `lowestSupportedVersion` (your choice, as the chunk's author; [`FactoryInfo::version`](crate::FactoryInfo::version) is the plug-in's own), [`manufacturer_name`](crate::FactoryInfo::manufacturer_name), [`information_url`](crate::FactoryInfo::information_url) |
+    /// | `createDistinctAudioModification` | yours (the plug-in does not say) |
     ///
     /// # Restoring from a chunk
     ///
-    /// Reading a chunk is the ordinary restore: the app finds the `audioSource` entry whose
-    /// `documentArchiveID` is the factory's [`document_archive_id`](crate::FactoryInfo::document_archive_id) or one
-    /// of its [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) (reading
-    /// "is unaffected by" [`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks)),
-    /// decodes `archiveData`, creates the audio source with its properties set first and restores the bytes
-    /// into it under the entry's `persistentID`. A modification of the source is created and restored too
-    /// when the entry says `openAutomatically`.
-    ///
-    /// ```
-    /// use std::io::Cursor;
-    /// use tutti_ara::{
-    ///     AudioSourceId, AudioSourceProperties, DocumentController, Error, PersistentId, RestoreFilter,
-    /// };
-    ///
-    /// /// `data` is a chunk's decoded `archiveData`; `archive_id` and `archived` are its
-    /// /// `documentArchiveID` and `persistentID`; `properties` describe the file the chunk came from.
-    /// fn open_chunk(
-    ///     controller: &mut DocumentController,
-    ///     data: Vec<u8>,
-    ///     archive_id: PersistentId<'_>,
-    ///     archived: PersistentId<'_>,
-    ///     properties: &AudioSourceProperties<'_>,
-    /// ) -> Result<(), Error> {
-    ///     let id = AudioSourceId::new(7);
-    ///     let mut edit = controller.edit()?;
-    ///     edit.create_audio_source(id, properties)?;
-    ///     let filter = RestoreFilter::new().with_source(archived, id);
-    ///     edit.restore(Cursor::new(data), archive_id, Some(&filter))
-    /// }
-    /// # let _ = open_chunk;
-    /// ```
+    /// Reading a chunk is an ordinary restore. Find the `audioSource` entry whose
+    /// `documentArchiveID` the plug-in reads ([`reads_archive`](crate::FactoryInfo::reads_archive);
+    /// reading "is unaffected by"
+    /// [`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks)).
+    /// Decode `archiveData`, create the audio source with its properties set first, and restore the
+    /// bytes into it under the entry's `persistentID`. When the entry says `openAutomatically`,
+    /// create and restore a modification of it too.
     ///
     /// # Errors
     ///
-    /// [`Unsupported`](ErrorKind::Unsupported) when the factory's
-    /// [`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks) is `false`
-    /// (the header: "Hosts must check" it; the plug-in is not called), [`Busy`](ErrorKind::Busy) while a
-    /// content reader or an edit cycle is open, [`NotFound`](ErrorKind::NotFound) for an unknown source,
-    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
-    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`,
-    /// [`Malformed`](ErrorKind::Malformed) when it answered `true` with a missing or invalid
-    /// `documentArchiveID`.
+    /// Returns
+    ///
+    /// - [`Unsupported`](ErrorKind::Unsupported) if the plug-in cannot write chunks
+    ///   ([`supports_storing_audio_file_chunks`](crate::FactoryInfo::supports_storing_audio_file_chunks);
+    ///   "Hosts must check" it);
+    /// - [`Busy`](ErrorKind::Busy) while a content reader or an edit cycle is open;
+    /// - [`NotFound`](ErrorKind::NotFound) for an unknown source;
+    /// - [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream;
+    /// - [`Refused`](ErrorKind::Refused) if the plug-in answered no;
+    /// - [`Malformed`](ErrorKind::Malformed) if it answered yes with a missing or invalid
+    ///   `documentArchiveID`.
+    ///
+    /// # Examples
+    ///
+    /// Saving the chunk of the take, and opening it again as a new source:
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use std::io::Cursor;
+    /// use tutti_ara::RestoreFilter;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut data = Cursor::new(Vec::new());
+    /// let chunk = controller.store_audio_file_chunk(&mut data, TAKE)?;
+    /// assert_eq!(chunk.persistent_id.as_str(), "vocal-take-1");
+    /// assert!(controller.factory().info().reads_archive(chunk.document_archive_id.as_str()));
+    ///
+    /// // In another song, with `data` decoded from the file: here, one this plug-in saved.
+    /// let mut other = empty(main);
+    /// let mut edit = other.edit()?;
+    /// # let properties = take_properties();
+    /// edit.create_audio_source(TAKE, &properties)?;
+    /// let filter = RestoreFilter::new().with_source(chunk.persistent_id.as_id(), TAKE);
+    /// edit.restore(saved_archive(), chunk.document_archive_id.as_id(), Some(&filter))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn store_audio_file_chunk(
         &mut self,
         mut sink: impl Write + Seek + Send,
@@ -453,32 +597,51 @@ impl DocumentController {
 }
 
 impl Edit<'_> {
-    /// `restoreObjectsFromArchive`: the plug-in reads the archive in `source`, at the positions it asks for,
-    /// and injects the archived states
-    /// into the graph the app rebuilt in this cycle. "An unarchiving session is conceptually identical to an
-    /// editing session": create the model, call this (any number of times in a cycle), then end the cycle,
-    /// then create and bind the plug-in instances. `archive_id` is the `documentArchiveID` stored beside the
-    /// archive; the plug-in reads it back to choose its decoder.
+    /// Loads saved state from `source` into the model (`restoreObjectsFromArchive`).
     ///
-    /// The app checks the stored id against
-    /// [`FactoryInfo::document_archive_id`](crate::FactoryInfo::document_archive_id) and
-    /// [`compatible_document_archive_ids`](crate::FactoryInfo::compatible_document_archive_ids) before it calls.
-    /// The archive that was stored with document data is restored last of a cycle. The binding is
-    /// conservative about it: an unfiltered restore (`filter` is `None`) may carry document data, so it counts
-    /// as one that did, and any restore after it in the same cycle is refused, though the header allows
-    /// several restores per cycle and an unfiltered archive may have none.
+    /// First build the model again in this edit cycle, then restore, then end the cycle, and only
+    /// then make and bind the plug-in instances: "An unarchiving session is conceptually identical
+    /// to an editing session". `archive_id` is the [`ArchiveInfo::document_archive_id`] you kept,
+    /// by which the plug-in chooses its decoder. Check that the plug-in reads it with
+    /// [`reads_archive`](crate::FactoryInfo::reads_archive). The plug-in reads `source` at the
+    /// positions it asks for.
     ///
-    /// After an error `source` is left wherever the plug-in last read, and the plug-in may have restored part
-    /// of the archive.
+    /// # Order of several restores
+    ///
+    /// The archive stored with document data is restored last in a cycle. A restore with no filter
+    /// may carry document data, so it counts as one that did, and a restore after it in the same
+    /// cycle is refused. The header allows more than that.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) when a rule of partial archives is broken (a duplicate
-    /// persistent id, a modification whose source is neither in the filter nor restored earlier in the cycle, a
-    /// restore after the one that carried document data), [`NotFound`](ErrorKind::NotFound) for an object the
-    /// controller does not hold, [`Busy`](ErrorKind::Busy) while a content reader is open,
-    /// [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream,
-    /// [`Refused`](ErrorKind::Refused) when the plug-in answered `false`: it could not decode the archive.
+    /// Returns
+    ///
+    /// - [`InvalidInput`](ErrorKind::InvalidInput) if a rule of partial archives is broken (a
+    ///   duplicate persistent id, a modification whose source is neither in the filter nor restored
+    ///   earlier in the cycle, a restore after one that carried document data);
+    /// - [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold;
+    /// - [`Busy`](ErrorKind::Busy) while a content reader is open;
+    /// - [`Io`](ErrorKind::Io) or [`Panicked`](ErrorKind::Panicked) for the stream;
+    /// - [`Refused`](ErrorKind::Refused) if the plug-in could not decode the archive.
+    ///
+    /// After an error `source` is left wherever the plug-in last read, and the plug-in may have
+    /// restored part of the archive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?; // the model, built again
+    /// # let format = controller.factory().info().document_archive_id().to_owned();
+    /// let mut edit = controller.edit()?;
+    /// // `saved_archive` stands for the file you stored, `format` for the id kept beside it.
+    /// edit.restore(saved_archive(), PersistentId::new(&format).unwrap(), None)?;
+    /// edit.finish();
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn restore(
         &mut self,
         mut source: impl Read + Seek + Send,

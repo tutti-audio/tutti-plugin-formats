@@ -9,12 +9,28 @@ use crate::table::Kind;
 use crate::value::RegionSequenceId;
 
 impl Edit<'_> {
-    /// `createRegionSequence`; the musical context is in the properties.
+    /// Adds a region sequence, a track, to the musical context named in the properties.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id the controller holds or an order index another
-    /// live sequence has, [`NotFound`](crate::ErrorKind::NotFound) for an unknown musical context.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown musical context,
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id the controller holds, a NUL in
+    /// the name or a color outside `0..=1`, and [`Malformed`](crate::ErrorKind::Malformed) if the
+    /// plug-in returns a null or `-1` ref.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// edit.create_musical_context(SONG, &MusicalContextProperties::new())?;
+    /// edit.create_region_sequence(VOCALS, &RegionSequenceProperties::new(SONG).with_name("Vocals"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn create_region_sequence(
         &mut self,
@@ -80,12 +96,27 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `updateRegionSequenceProperties`; the sequence may move to another musical context.
+    /// Changes a track's name, order, color or musical context.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown sequence or context,
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an order index another live sequence has.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown sequence or context, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a NUL in the name or a color outside
+    /// `0..=1`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// let renamed = RegionSequenceProperties::new(SONG).with_name("Lead vocal");
+    /// edit.update_region_sequence(VOCALS, &renamed)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_region_sequence(
         &mut self,
@@ -131,12 +162,27 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `destroyRegionSequence`.
+    /// Removes a track.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) while a playback region
-    /// or a renderer names the sequence.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`Busy`](crate::ErrorKind::Busy) while a playback region is on it or a renderer names it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The chorus uses it, so that goes first.
+    /// edit.destroy_playback_region(CHORUS)?;
+    /// edit.destroy_region_sequence(VOCALS)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_region_sequence(&mut self, id: RegionSequenceId) -> Result<(), Error> {
         const CALL: &str = "destroy a region sequence";

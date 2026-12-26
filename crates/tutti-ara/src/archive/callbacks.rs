@@ -1,5 +1,5 @@
-//! The archive operation in progress and what the plug-in calls back inside it: the app's stream, and the
-//! host's archiving controller interface.
+//! The archive operation in progress and what the plug-in calls back inside it: the app's stream,
+//! and the host's archiving controller interface.
 
 use std::ffi::CString;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -58,7 +58,8 @@ impl<W: Write + Seek + Send> Io for WriteIo<'_, W> {
 
     fn write_at(&mut self, position: u64, buffer: &[u8]) -> io::Result<()> {
         if position > self.high {
-            // The plug-in skipped a range: it reads back as zeros.
+            // "any range of bytes that was skipped when writing should be filled with 0 by the
+            // host" (`ARAInterface.h`).
             self.sink.seek(SeekFrom::Start(self.high))?;
             let zeros = [0_u8; 4096];
             let mut left = position - self.high;
@@ -95,13 +96,15 @@ impl Mode {
     }
 }
 
+// The plug-in may use an archive ref only during the `store` or `restore` call: "the lifetime is
+// implicitly defined" (`ARAInterface.h`). The header names no thread for the reads and writes.
 /// The archive operation in progress, if any, as the archiving callbacks reach it.
 pub(crate) struct ArchiveSlot {
     /// The operation of the `store` or `restore` in progress, lent to the callbacks (see
     /// [`crate::slot`](#slots)).
     operation: Guarded<Operation>,
-    /// The kind of the operation open (`MODE_*`), so that a progress callback, which carries no archive ref,
-    /// is accepted only inside the operation the header allows it in.
+    /// The kind of the operation open (`MODE_*`), so that a progress callback, which carries no
+    /// archive ref, is accepted only inside the operation the header allows it in.
     mode: AtomicU8,
 }
 
@@ -117,8 +120,8 @@ impl ArchiveSlot {
     ///
     /// # Safety
     ///
-    /// As [`Guarded::open`]: the slot is closed, and `operation` stays valid until [`close`](Self::close)
-    /// returns.
+    /// As [`Guarded::open`]: the slot is closed, and `operation` stays valid until
+    /// [`close`](Self::close) returns.
     pub(super) unsafe fn open(&self, operation: &Operation) -> u32 {
         self.mode.store(operation.mode.code(), Ordering::Release);
         // SAFETY: the caller keeps `open`'s contract, which is this function's.
@@ -143,7 +146,8 @@ pub(super) enum Failure {
 }
 
 pub(super) struct Core {
-    /// The caller's stream, borrowed for the operation: the slot's protocol ends every use before the call returns.
+    /// The caller's stream, borrowed for the operation: the slot's protocol ends every use before
+    /// the call returns.
     io: *mut dyn Io,
     pub(super) failure: Option<Failure>,
 }
@@ -183,8 +187,8 @@ impl Operation {
 // ---- the host's archiving callbacks ----
 
 impl ControllerState {
-    /// Runs `body` for an archive callback of `mode`: it reaches the operation only while the slot is live and the
-    /// ref names its generation; any other callback is late and counted.
+    /// Runs `body` for an archive callback of `mode`: it reaches the operation only while the slot
+    /// is live and the ref names its generation; any other callback is late and counted.
     fn archive_call<R>(
         &self,
         reference: usize,
@@ -208,8 +212,8 @@ impl ControllerState {
         body(operation)
     }
 
-    /// Runs one use of the app's stream: serialised by `try_lock`, skipped once a failure is recorded, guarded
-    /// against a panic of the app's code.
+    /// Runs one use of the app's stream: serialised by `try_lock`, skipped once a failure is
+    /// recorded, guarded against a panic of the app's code.
     fn use_stream(
         &self,
         operation: &Operation,

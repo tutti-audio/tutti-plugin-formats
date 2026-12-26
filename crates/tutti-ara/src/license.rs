@@ -55,22 +55,41 @@ impl ControllerState {
 }
 
 impl DocumentController {
-    /// `isLicensedForCapabilities` without the dialog: whether the plug-in's current licence allows requesting
-    /// the analysis of `analysis` and rendering the playback `transformations`
-    /// ([`TransformationFlags::NO_CHANGES`] for none; an empty `analysis` for no analysis). A host that uses
-    /// the plug-in as an engine and does not show its UI asks this before it relies on a capability.
+    /// Returns whether the plug-in's licence allows the analyses and the changes of sound named.
     ///
-    /// `analysis` is a subset of [`FactoryInfo::analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types)
-    /// and `transformations` a subset of
-    /// [`FactoryInfo::supported_transformations`](crate::FactoryInfo::supported_transformations). A plug-in without the
-    /// call answers `true`.
+    /// A host that uses a plug-in only as an engine, never showing its window, asks before relying
+    /// on it: the user would otherwise never see that a licence is missing.
+    ///
+    /// `analysis` is a subset of
+    /// [`analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types) (empty for
+    /// none) and `transformations` a subset of
+    /// [`supported_transformations`](crate::FactoryInfo::supported_transformations)
+    /// ([`TransformationFlags::NO_CHANGES`] for none). A plug-in without the call
+    /// (`isLicensedForCapabilities`) has no licence to check, and the answer is `true`.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a content type the factory does not list,
-    /// [`Unsupported`](ErrorKind::Unsupported) for a transformation it does not support,
-    /// [`Busy`](ErrorKind::Busy) while a content reader is open, [`Gone`](ErrorKind::Gone) while the controller
-    /// closes.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for a content type the factory does not
+    /// list, [`Unsupported`](ErrorKind::Unsupported) for a change of sound it does not support,
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open, and [`Gone`](ErrorKind::Gone)
+    /// while the controller closes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::{ContentTypeId, TransformationFlags};
+    ///
+    /// # let main = main_thread();
+    /// let controller = empty(main);
+    /// // Before using the plug-in to stretch audio and find its tempo:
+    /// let licensed =
+    ///     controller.is_licensed(&[ContentTypeId::TempoEntries], TransformationFlags::TIMESTRETCH)?;
+    /// assert!(!licensed); // this plug-in has no licence
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn is_licensed(
         &self,
         analysis: &[ContentTypeId],
@@ -84,20 +103,34 @@ impl DocumentController {
         )
     }
 
-    /// `isLicensedForCapabilities` with `runModalActivationDialogIfNeeded`: as [`is_licensed`](Self::is_licensed),
-    /// and when the licence is not sufficient the plug-in **runs a modal licensing dialog**, so that the user
-    /// can review it, download a licence or buy an upgrade. The answer is whether the licence, as updated, is
-    /// sufficient.
+    /// As [`is_licensed`](Self::is_licensed), but lets the plug-in ask the user for a licence.
     ///
-    /// **The call blocks the model thread inside the plug-in's modal dialog, which runs a nested event loop
-    /// on it**: the app's own event handling reenters while it runs, and a host callback that waits on the
-    /// model thread (an [`AudioReader`](crate::AudioReader) that waits for a main-thread answer, say) deadlocks
-    /// against it. Call it from the model thread only where a dialog is acceptable, never from a render or
-    /// an audio-access thread.
+    /// If the licence is not sufficient, the plug-in shows its licensing dialog, where the user can
+    /// activate, download or buy one. The answer is whether the licence, as updated, is sufficient.
+    ///
+    /// **The call blocks the main thread inside the plug-in's dialog, which runs a nested event
+    /// loop on it.** Your own event handling runs again inside the call. A callback that waits for
+    /// the main thread, such as an [`AudioReader`](crate::AudioReader) that asks it for data,
+    /// deadlocks. Never call it from an audio or audio-access thread.
     ///
     /// # Errors
     ///
     /// As [`is_licensed`](Self::is_licensed).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::TransformationFlags;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// // The test plug-in shows no dialog and stays unlicensed.
+    /// assert!(!controller.is_licensed_with_activation(&[], TransformationFlags::TIMESTRETCH)?);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn is_licensed_with_activation(
         &mut self,
         analysis: &[ContentTypeId],

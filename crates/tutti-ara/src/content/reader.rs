@@ -1,4 +1,5 @@
-//! Reading content from the plug-in: what is available, the reader over its events, and the analysis of it.
+//! Reading content from the plug-in: what is available, the reader over its events, and the
+//! analysis of it.
 
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
@@ -28,9 +29,9 @@ impl ControllerState {
         })
     }
 
-    /// [`content_ref`](Self::content_ref) of an object whose content may be read: not one deactivated for the
-    /// undo history (`ARAInterface.h`, `deactivateAudioSourceForUndoHistory` and
-    /// `deactivateAudioModificationForUndoHistory`).
+    /// [`content_ref`](Self::content_ref) of an object whose content may be read: not one
+    /// deactivated for the undo history (`ARAInterface.h`, `deactivateAudioSourceForUndoHistory`
+    /// and `deactivateAudioModificationForUndoHistory`).
     pub(crate) fn readable_ref<T: ContentTarget>(
         &self,
         call: &'static str,
@@ -147,15 +148,36 @@ impl ControllerState {
 }
 
 impl DocumentController {
-    /// Whether content of type `E` is available for `target`, and its grade: `isXContentAvailable`, then
-    /// `getXContentGrade` when it is. `None` is "not available (yet)".
+    /// Asks whether the plug-in has information of type `E` about `target`, and how good it is.
+    ///
+    /// A plug-in may have found the notes of a recording, its tempo, its key. Returns `None` while
+    /// it has not.
+    ///
+    /// The result is what [`content_reader`](Self::content_reader) takes. It calls
+    /// `isXContentAvailable`, then `getXContentGrade`.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a deactivated source or modification,
-    /// [`Malformed`](ErrorKind::Malformed) for a grade the header does not list or a plug-in with no such
-    /// function, [`Panicked`](ErrorKind::Panicked) for a plug-in that panicked.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a source or modification set aside for undo,
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open,
+    /// [`Malformed`](ErrorKind::Malformed) for a grade the header does not list or a plug-in
+    /// missing the function, and [`Panicked`](ErrorKind::Panicked) if the plug-in panicked.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::Note;
+    ///
+    /// # let main = main_thread();
+    /// let controller = song(main)?;
+    /// // The test plug-in found no notes; a pitch editor would answer `Some`.
+    /// assert!(controller.content::<Note, _>(TAKE)?.is_none());
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn content<E: ContentEvent, T: ContentTarget>(
         &self,
         target: T,
@@ -180,19 +202,48 @@ impl DocumentController {
         }))
     }
 
-    /// A reader of the `E` events of the object `availability` was confirmed for, over `range` (all of it for
-    /// `None`; "all events that at least partially intersect with the range", which the plug-in may exceed).
-    /// The reader borrows the controller mutably: no other call is made while it lives, as the header
-    /// requires ("no other call to this document controller may be made in-between").
+    /// Returns an iterator over the events that [`content`](Self::content) said the plug-in has.
+    ///
+    /// `range` limits them to a stretch of time: "all events that at least partially intersect with
+    /// the range", though the plug-in may give more; `None` gives all. A source or a modification
+    /// takes a range of [`ModificationTime`](crate::ModificationTime), a region one of
+    /// [`PlaybackTime`](crate::PlaybackTime).
+    ///
+    /// It takes an [`Availability`] because, in the header's words, making a reader "should only be
+    /// called after availability has been confirmed".
+    ///
+    /// The reader borrows the controller mutably, so no other call can be made while it lives, as
+    /// the header requires: "no other call to this document controller may be made in-between".
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a range that is not finite or has a negative duration and
-    /// for a deactivated source or modification,
-    /// [`Refused`](ErrorKind::Refused) when the plug-in gave no reader, [`Malformed`](ErrorKind::Malformed)
-    /// for an event count that is negative or above 1,048,576 (2^20), [`Busy`](ErrorKind::Busy) while a reader
-    /// that was forgotten is open.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an object the controller does not hold,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a bad range or a deactivated source or
+    /// modification, [`Refused`](ErrorKind::Refused) if the plug-in gave no reader,
+    /// [`Malformed`](ErrorKind::Malformed) for a negative event count or one above 1,048,576, and
+    /// [`Busy`](ErrorKind::Busy) while a reader that was forgotten is open.
+    ///
+    /// # Examples
+    ///
+    /// Listing the notes of the chorus, between 8 s and 10 s of the song:
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::Note;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// if let Some(notes) = controller.content::<Note, _>(CHORUS)? {
+    ///     let range = TimeRange::new(Seconds::new(8.0), Seconds::new(2.0));
+    ///     for note in controller.content_reader(notes, Some(range))? {
+    ///         let note = note?;
+    ///         println!("{} s: {:?}", note.start.get(), note.pitch);
+    ///     }
+    /// }
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn content_reader<E: ContentEvent, T: ContentTarget>(
         &mut self,
         availability: Availability<T, E>,
@@ -239,13 +290,20 @@ impl DocumentController {
         Ok(guard)
     }
 
-    /// `isAudioSourceContentAnalysisIncomplete`: whether the analysis of `E` that was requested has not
-    /// finished. Read it from a change notification of the source, as the header describes.
+    /// Returns whether an analysis for `E` that was asked for has not finished yet.
+    ///
+    /// The header has you ask after a change notice for the source
+    /// (`isAudioSourceContentAnalysisIncomplete`).
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown source,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for a deactivated one.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an unknown source,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for a deactivated one, and
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open.
+    ///
+    /// # Examples
+    ///
+    /// See [`request_analysis`](Self::request_analysis).
     pub fn analysis_incomplete<E: ContentEvent>(
         &self,
         source: AudioSourceId,
@@ -263,23 +321,36 @@ impl DocumentController {
         Ok(answer != 0)
     }
 
-    /// `isAudioModificationPreservingAudioSourceSignal`: whether the plug-in's current settings leave the audio
-    /// source's signal as it is, so that bypassing or removing the plug-in would not change what is heard (a
-    /// playback region may still stretch or shift the unaltered output). Hosts such as Pro Tools show it as an
+    /// Returns whether the plug-in's settings leave the recording's sound as it is.
+    ///
+    /// If so, bypassing or removing the plug-in would not change what is heard, though a playback
+    /// region may still stretch or shift it. Some hosts, such as Pro Tools, show this as an
     /// indicator.
     ///
-    /// A change of the answer arrives as a content change of the modification whose `remains_unchanged` lacks
-    /// [`SIGNAL_REMAINS_UNCHANGED`](crate::ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED), so read it from there. `false` may be a false negative ("it is valid
-    /// for plug-in implementations to deliver false negatives" to limit the cost of keeping the state): it
-    /// does not prove the signal is altered. The header names no rule for the call beyond the model thread
-    /// every controller call is made on (the handle is `!Send`); an [`Edit`](crate::Edit) borrows the controller,
-    /// so the call is made between edit cycles.
+    /// `false` may be wrong: "it is valid for plug-in implementations to deliver false negatives",
+    /// to save the cost of keeping track. A change of the answer arrives as a content change of the
+    /// modification without
+    /// [`SIGNAL_REMAINS_UNCHANGED`](crate::ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED).
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown modification, [`Busy`](ErrorKind::Busy) while a
-    /// content reader is open, [`Gone`](ErrorKind::Gone) while the controller closes,
-    /// [`Malformed`](ErrorKind::Malformed) when the plug-in's interface lacks the call.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an unknown modification,
+    /// [`Busy`](ErrorKind::Busy) while a content reader is open, [`Gone`](ErrorKind::Gone) while
+    /// the controller closes, and [`Malformed`](ErrorKind::Malformed) if the plug-in lacks the
+    /// call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let controller = song(main)?;
+    /// // The test plug-in answers that it may have changed the sound.
+    /// assert!(!controller.preserves_source_signal(TUNED)?);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn preserves_source_signal(
         &self,
         modification: AudioModificationId,
@@ -295,15 +366,36 @@ impl DocumentController {
         Ok(answer != 0)
     }
 
-    /// `requestAudioSourceContentAnalysis`: asks the plug-in to analyse the source for `types`, all in one
-    /// call as the header prefers. Progress arrives in [`Notices`](crate::Notices) and the result as a content
-    /// change of the source.
+    /// Asks the plug-in to analyse a recording, for the kinds of information in `types`.
+    ///
+    /// All kinds go in one call, as the header prefers. Progress arrives in
+    /// [`Notices`](crate::Notices), and the result as a content change of the source.
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for an empty list or a type the factory does not list in
-    /// [`analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types) (the header: "a non-empty
-    /// subset") and for a deactivated source, [`NotFound`](ErrorKind::NotFound) for an unknown source.
+    /// Returns [`InvalidInput`](ErrorKind::InvalidInput) for an empty list, a kind the factory does
+    /// not list in [`analyzeable_content_types`](crate::FactoryInfo::analyzeable_content_types) ("a
+    /// non-empty subset"), or a deactivated source; [`NotFound`](ErrorKind::NotFound) for an
+    /// unknown source; and [`Busy`](ErrorKind::Busy) while a content reader is open.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::{ContentTypeId, ErrorKind, TempoEntry};
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.request_analysis(TAKE, &[ContentTypeId::TempoEntries])?;
+    /// println!("still working: {}", controller.analysis_incomplete::<TempoEntry>(TAKE)?);
+    ///
+    /// // This plug-in does not analyse chords.
+    /// let chords = controller.request_analysis(TAKE, &[ContentTypeId::SheetChords]);
+    /// assert_eq!(chords.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     pub fn request_analysis(
         &mut self,
         source: AudioSourceId,
@@ -334,10 +426,29 @@ impl DocumentController {
     }
 }
 
-/// The events of one content reader, in the order the plug-in gives them. Each item is the event or why it
-/// could not be read; the reader is destroyed when it is dropped.
+/// The events a plug-in has about one object, in its order.
 ///
-/// It borrows the [`DocumentController`]: no model call can be made while it lives.
+/// Each item is the event, or the error that says why it could not be read. The reader is destroyed
+/// when it is dropped. It borrows the [`DocumentController`], so no model call can be made while it
+/// lives. `mem::forget` of a reader leaves it open: [`edit`](DocumentController::edit),
+/// [`store`](DocumentController::store) and most other calls then return
+/// [`Busy`](crate::ErrorKind::Busy).
+///
+/// See [`DocumentController::content_reader`] for an example.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{ContentReader, Error, Note};
+///
+/// fn count_pitched(notes: ContentReader<'_, Note>) -> Result<usize, Error> {
+///     let mut pitched = 0;
+///     for note in notes {
+///         pitched += usize::from(note?.pitch.is_some());
+///     }
+///     Ok(pitched)
+/// }
+/// ```
 pub struct ContentReader<'c, E> {
     state: &'c ControllerState,
     reader: usize,

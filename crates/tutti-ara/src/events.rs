@@ -9,7 +9,7 @@ use crate::value::{
 };
 use tutti_units::{Normalized, Seconds};
 
-/// The state of one analysis, the latest the plug-in reported for a source.
+/// How far the plug-in's analysis of one recording has got.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -22,20 +22,43 @@ pub struct AnalysisNotice {
     pub progress: Normalized,
 }
 
-/// The levels that changed since the last [`take_notices`](crate::DocumentController::take_notices): the
-/// latest value of each, as a level is.
+/// The latest progress and failures since the last
+/// [`take_notices`](crate::DocumentController::take_notices).
+///
+/// Unlike an [`Event`], each of these replaces the one before: only the newest value matters.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// controller.notify_model_updates()?;
+/// let notices = controller.take_notices();
+/// for analysis in &notices.analysis {
+///     println!("{}: {:.0}%", analysis.source, analysis.progress.get() * 100.0);
+/// }
+/// for failure in &notices.read_failures {
+///     println!("tell the user: {failure}");
+/// }
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Notices {
-    /// The latest analysis state of each source that reported one, in the order they first reported.
+    /// The latest analysis state of each source that reported one, in the order they first
+    /// reported.
     pub analysis: Vec<AnalysisNotice>,
     /// The latest progress of storing an archive.
     pub archiving: Option<Normalized>,
     /// The latest progress of restoring an archive.
     pub unarchiving: Option<Normalized>,
     /// The reads and reader creations the app's audio access failed, oldest first (the newest
-    /// [`MAX_READ_FAILURES`] are kept; [`Counts::read_failures`](crate::Counts::read_failures) counts all).
+    /// [`MAX_READ_FAILURES`] are kept; [`Counts::read_failures`](crate::Counts::read_failures)
+    /// counts all).
     pub read_failures: Vec<ReadFailure>,
 }
 
@@ -50,11 +73,30 @@ impl Notices {
     }
 }
 
-/// The most failures of the audio access [`Notices`] keeps.
+/// The most failures of your [`AudioAccess`](crate::AudioAccess) that [`Notices`] keeps.
 pub const MAX_READ_FAILURES: usize = 32;
 
-/// The content of an object the plug-in reads changed: the host should treat it as modified (and saved
-/// state as dirty).
+/// The content of an object changed: what you hear or see of it may be different.
+///
+/// Treat your document as unsaved. See
+/// [`DocumentController::events`](crate::DocumentController::events).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{ContentUpdateFlags, ModelUpdate};
+///
+/// /// Whether what is heard may differ, so that a cached render is stale.
+/// fn sounds_different(update: &ModelUpdate) -> bool {
+///     let (ModelUpdate::AudioSource { remains_unchanged, .. }
+///     | ModelUpdate::AudioModification { remains_unchanged, .. }
+///     | ModelUpdate::PlaybackRegion { remains_unchanged, .. }) = update
+///     else {
+///         return true;
+///     };
+///     !remains_unchanged.contains(ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED)
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -88,19 +130,41 @@ pub enum ModelUpdate {
     },
 }
 
-/// One thing the plug-in tells the host, drained by [`events`](crate::DocumentController::events).
+/// One thing the plug-in tells the host, read with
+/// [`events`](crate::DocumentController::events), which has an example.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_ara::{Event, ModelUpdate, PlaybackRequest};
+///
+/// fn handle(event: Event, unsaved: &mut bool, play: &mut bool) {
+///     match event {
+///         Event::ModelUpdate(_) | Event::DocumentDataChanged => *unsaved = true,
+///         Event::PlaybackRequest(PlaybackRequest::Start) => *play = true,
+///         Event::PlaybackRequest(PlaybackRequest::Stop) => *play = false,
+///         _ => {}
+///     }
+/// }
+/// let (mut unsaved, mut play) = (false, false);
+/// handle(Event::DocumentDataChanged, &mut unsaved, &mut play);
+/// assert!(unsaved && !play);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
     /// An object's content changed (coalesced).
     ModelUpdate(ModelUpdate),
-    /// The plug-in's document data changed (2.3: `notifyDocumentDataChanged`): a host that saves "when the
-    /// plug-in's state changed" saves. Once per set flag.
+    /// The plug-in's own data about the document changed (ARA 2.3), so save it again if you save on
+    /// change.
+    ///
+    /// It is reported once however often the plug-in said it.
     DocumentDataChanged,
-    /// The plug-in asked the host to change playback, which the host may ignore (see
-    /// [`PlaybackRequest`]). Taken after the model updates and the document-data flag: the latest request to
-    /// move the position, the latest to set the cycle range, then the other requests oldest first.
+    /// The plug-in asks the host to start, stop or move playback. You may ignore it.
+    ///
+    /// Requests come after the content changes: the newest position, the newest cycle range, then
+    /// the other requests, oldest first.
     PlaybackRequest(PlaybackRequest),
 }
 
@@ -114,6 +178,9 @@ pub(crate) enum Target {
 /// A changed range as `(start, end)` in seconds; `None` is everything.
 type Span = Option<(f64, f64)>;
 
+// The header: "Plug-ins must send this notification reliably to avoid data loss when hosts rely on
+// it in order to optimize saving ARA data only when it has actually changed". So no record of a
+// live object is dropped, however many notifications arrive.
 #[derive(Clone, Copy, Debug)]
 struct Dirty {
     target: Target,
@@ -145,8 +212,8 @@ impl Dirty {
     }
 }
 
-/// The range a plug-in reported, as a span: a range that is not finite, or has a negative duration, is
-/// treated as "everything" so that nothing is lost.
+/// The range a plug-in reported, as a span: a range that is not finite, or has a negative duration,
+/// is treated as "everything" so that nothing is lost.
 pub(crate) fn span_of(start: f64, duration: f64) -> Span {
     (start.is_finite() && duration.is_finite() && duration >= 0.0)
         .then_some((start, start + duration))
@@ -157,14 +224,41 @@ fn span_in<D>(range: Option<TimeRange<D>>) -> Span {
     range.and_then(|range| span_of(range.start().get(), range.duration().get()))
 }
 
-/// The coalescing queue of one controller: what [`DocumentController::events`](crate::DocumentController::events)
-/// and [`take_notices`](crate::DocumentController::take_notices) drain.
+/// The queue a controller keeps its events in, for you to keep one of your own.
 ///
-/// An app that receives a controller's events from another process queues them here, so that what is not yet
-/// drained coalesces and drops as it does in process: one record of each object, levels replaced by later ones,
-/// commands in order up to the capacity, the newest [`MAX_READ_FAILURES`] read failures.
+/// A host that runs the plug-in in another process receives its events there and queues them here,
+/// so that what is not yet read merges and drops as it would in one process: one record per object,
+/// newer progress replacing older, commands in order up to the capacity, and the newest
+/// [`MAX_READ_FAILURES`] failures.
 ///
 /// [`Default`] takes no playback command.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{Event, EventQueue, ModelUpdate, ContentUpdateFlags};
+///
+/// let mut queue = EventQueue::default();
+/// let change = |start: f64| {
+///     Event::ModelUpdate(ModelUpdate::PlaybackRegion {
+///         id: CHORUS,
+///         range: Some(TimeRange::new(Seconds::new(start), Seconds::new(1.0))),
+///         remains_unchanged: ContentUpdateFlags::empty(),
+///     })
+/// };
+/// // Two changes to one region become one, over both ranges: 8 s to 11 s.
+/// queue.push(change(8.0))?;
+/// queue.push(change(10.0))?;
+/// let Some(Event::ModelUpdate(ModelUpdate::PlaybackRegion { range, .. })) = queue.pop() else {
+///     panic!("a region change");
+/// };
+/// assert_eq!(range, Some(TimeRange::new(Seconds::new(8.0), Seconds::new(3.0))));
+/// assert_eq!(queue.pop(), None);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Default)]
 pub struct EventQueue {
     next_seq: u64,
@@ -185,7 +279,21 @@ pub struct EventQueue {
 }
 
 impl EventQueue {
-    /// An empty queue holding at most `request_capacity` playback commands.
+    /// Creates an empty queue that keeps at most `request_capacity` playback commands.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::mpsc::TrySendError;
+    /// use tutti_ara::{Event, EventQueue, PlaybackRequest};
+    ///
+    /// let mut queue = EventQueue::with_request_capacity(1);
+    /// queue.push(Event::PlaybackRequest(PlaybackRequest::Start))?;
+    /// // The queue is full, and the refused command comes back.
+    /// let refused = queue.push(Event::PlaybackRequest(PlaybackRequest::Stop));
+    /// assert!(matches!(refused, Err(TrySendError::Full(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn with_request_capacity(request_capacity: usize) -> Self {
         Self {
@@ -195,12 +303,19 @@ impl EventQueue {
         }
     }
 
-    /// Queues `event`. A model update joins the object's queued one (the union of the ranges, the
-    /// intersection of what remains unchanged).
+    /// Queues `event`.
+    ///
+    /// A content change joins the one already queued for the same object: the ranges are united,
+    /// and only what both left unchanged stays so.
     ///
     /// # Errors
     ///
-    /// [`Full`](TrySendError::Full) with the event, for a playback command past the capacity.
+    /// Returns [`Full`](TrySendError::Full) with the event, for a playback command past the
+    /// capacity.
+    ///
+    /// # Examples
+    ///
+    /// See [`EventQueue`] for an example.
     pub fn push(&mut self, event: Event) -> Result<(), TrySendError<Event>> {
         match event {
             Event::ModelUpdate(update) => {
@@ -233,8 +348,18 @@ impl EventQueue {
         Ok(())
     }
 
-    /// Queues `notices`: the latest analysis state of each source, the latest archiving progress, the newest
-    /// read failures.
+    /// Queues `notices`: the latest analysis state of each recording, the latest saving and loading
+    /// progress, and the newest read failures.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::{EventQueue, Notices};
+    ///
+    /// let mut queue = EventQueue::default();
+    /// queue.push_notices(Notices::default());
+    /// assert!(queue.take_notices().is_empty());
+    /// ```
     pub fn push_notices(&mut self, notices: Notices) {
         for notice in notices.analysis {
             self.set_analysis(notice);
@@ -250,23 +375,51 @@ impl EventQueue {
         }
     }
 
-    /// Drops what is queued about `source`: for the call that destroys it.
+    /// Drops what is queued about `source`. Call it as you destroy the source.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_ara::{AudioSourceId, ContentUpdateFlags, Event, EventQueue, ModelUpdate};
+    ///
+    /// let take = AudioSourceId::new(1);
+    /// let mut queue = EventQueue::default();
+    /// queue.push(Event::ModelUpdate(ModelUpdate::AudioSource {
+    ///     id: take,
+    ///     range: None,
+    ///     remains_unchanged: ContentUpdateFlags::empty(),
+    /// }))?;
+    /// queue.forget_source(take);
+    /// assert_eq!(queue.pop(), None);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn forget_source(&mut self, source: AudioSourceId) {
         self.forget(Target::Source(source));
     }
 
-    /// Drops what is queued about `modification`: for the call that destroys it.
+    /// Drops what is queued about `modification`, as [`forget_source`](Self::forget_source) does
+    /// for a source.
+    ///
+    /// # Examples
+    ///
+    /// See [`forget_source`](Self::forget_source) for an example.
     pub fn forget_modification(&mut self, modification: AudioModificationId) {
         self.forget(Target::Modification(modification));
     }
 
-    /// Drops what is queued about `region`: for the call that destroys it.
+    /// Drops what is queued about `region`, as [`forget_source`](Self::forget_source) does for a
+    /// source.
+    ///
+    /// # Examples
+    ///
+    /// See [`forget_source`](Self::forget_source) for an example.
     pub fn forget_region(&mut self, region: PlaybackRegionId) {
         self.forget(Target::Region(region));
     }
 
-    /// Queues a request; `false` when it is a command and the queue is full (the request is dropped). A
-    /// position or a cycle range is a level: it replaces the one held and is never refused.
+    /// Queues a request; `false` when it is a command and the queue is full (the request is
+    /// dropped). A position or a cycle range is a level: it replaces the one queued and is never
+    /// refused.
     pub(crate) fn push_request(&mut self, request: PlaybackRequest) -> bool {
         match request {
             PlaybackRequest::SetPosition(_) => self.position = Some(request),
@@ -281,8 +434,8 @@ impl EventQueue {
         true
     }
 
-    /// Records that `target` changed over `span`, leaving `remains` unchanged. A record that exists is
-    /// widened: the union of the spans (`None` wins), the intersection of the flags.
+    /// Records that `target` changed over `span`, leaving `remains` unchanged. A record that exists
+    /// is widened: the union of the spans (`None` wins), the intersection of the flags.
     pub(crate) fn mark(&mut self, target: Target, span: Span, remains: ContentUpdateFlags) {
         if let Some(seq) = self.index.get(&target)
             && let Some(dirty) = self.order.get_mut(seq)
@@ -342,8 +495,10 @@ impl EventQueue {
         self.unarchiving = Some(progress);
     }
 
-    /// Takes the next event: the oldest model update, then the document-data change, then the playback levels
-    /// and commands.
+    /// Takes the next event: the oldest content change, then the document-data change, then the
+    /// playback requests.
+    ///
+    /// See [`EventQueue`] for an example.
     pub fn pop(&mut self) -> Option<Event> {
         if let Some((_, dirty)) = self.order.pop_first() {
             self.index.remove(&dirty.target);
@@ -352,7 +507,7 @@ impl EventQueue {
         if std::mem::take(&mut self.document_data) {
             return Some(Event::DocumentDataChanged);
         }
-        // The levels come before the commands: a plug-in that moves and then starts is served in that order.
+        // The levels come before the commands: a plug-in that moves and then starts is answered in that order.
         self.position
             .take()
             .or_else(|| self.cycle.take())
@@ -382,8 +537,23 @@ impl EventQueue {
     }
 }
 
-/// The draining iterator of [`DocumentController::events`](crate::DocumentController::events): each `next`
-/// takes the oldest event; what is not taken stays queued, as `mpsc::Receiver::try_iter` leaves it.
+/// The iterator of [`DocumentController::events`](crate::DocumentController::events): each step
+/// takes the oldest event, and what is not taken stays queued.
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let mut controller = song(main)?;
+/// controller.notify_model_updates()?;
+/// // Take one event now and leave the rest for later.
+/// let first = controller.events().next();
+/// assert_eq!(first, None);
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 pub struct Events<'a> {
     pub(crate) state: &'a crate::controller_state::ControllerState,
 }

@@ -1,10 +1,11 @@
 //! The controller state: what the host keeps for one document controller, shared by the plug-in's
 //! callbacks and the app's handle.
 //!
-//! One `ControllerState` per document controller, held by an `Arc` that the handle, every kept value and the
-//! registry's callbacks clone. It outlives the handle (a late plug-in call finds it) until the last of them
-//! is gone. No lock in it is held across a plug-in call: a callback the plug-in makes from inside a call takes
-//! the same locks, and `tutti_rt_lock::Mutex` is not re-entrant.
+//! One `ControllerState` per document controller, owned by an `Arc` that the handle, every kept
+//! value and the registry's callbacks clone. It outlives the handle (a late plug-in call finds it)
+//! until the last of them is gone. No lock in it stays taken across a plug-in call: a callback the
+//! plug-in makes from inside a call takes the same locks, and `tutti_rt_lock::Mutex` is not
+//! re-entrant.
 
 use crate::HostServices;
 use std::collections::HashSet;
@@ -41,8 +42,8 @@ pub(crate) fn from_raw<T>(raw: usize) -> *mut T {
     std::ptr::with_exposed_provenance_mut(raw)
 }
 
-/// The pointer of an array handed to the plug-in with its count: NULL for an empty one, as the header asks
-/// ("count 0 ... pointer NULL"), never the dangling pointer an empty `Vec` has.
+/// The pointer of an array handed to the plug-in with its count: NULL for an empty one, as the
+/// header asks ("count 0 ... pointer NULL"), never the dangling pointer an empty `Vec` has.
 pub(crate) fn array_ptr<T>(items: &[T]) -> *const T {
     if items.is_empty() {
         std::ptr::null()
@@ -51,9 +52,9 @@ pub(crate) fn array_ptr<T>(items: &[T]) -> *const T {
     }
 }
 
-/// Reads a versioned struct a plug-in owns: the bytes its `structSize` covers, and a zero for every field
-/// that is not wholly inside them. Reading `size_of::<T>()` bytes would read past a smaller struct, and a
-/// field cut in half is not a pointer.
+/// Reads a versioned struct a plug-in owns: the bytes its `structSize` covers, and a zero for every
+/// field that is not wholly inside them. Reading `size_of::<T>()` bytes would read past a smaller
+/// struct, and a field cut in half is not a pointer.
 ///
 /// # Safety
 ///
@@ -87,9 +88,9 @@ pub(crate) unsafe fn read_versioned<T: sys::Versioned>(source: *const T, struct_
     copy
 }
 
-/// Where an audio source's samples may be read (§ samples access): the plug-in creates its readers inside
-/// `enableAudioSourceSamplesAccess(true)`, which is why `Enabled` is set before the call, and `Disabling`
-/// lasts until the plug-in's disable call has returned.
+/// Where an audio source's samples may be read (§ samples access): the plug-in creates its readers
+/// inside `enableAudioSourceSamplesAccess(true)`, which is why `Enabled` is set before the call,
+/// and `Disabling` lasts until the plug-in's disable call has returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Access {
     Disabled,
@@ -140,19 +141,21 @@ pub(crate) struct RegionMeta {
 
 /// Everything the binding tracks of the model.
 ///
-/// `pub` only because the sealed `ContentTarget` trait names it in a signature; the module is private, so
-/// nothing outside the crate can reach it.
+/// `pub` only because the sealed `ContentTarget` trait names it in a signature; the module is
+/// private, so nothing outside the crate can reach it.
 pub struct Tables {
     pub(crate) contexts: ObjectTable<MusicalContextId, ContextMeta>,
     pub(crate) sequences: ObjectTable<RegionSequenceId, SequenceMeta>,
     pub(crate) sources: ObjectTable<AudioSourceId, SourceMeta>,
     pub(crate) modifications: ObjectTable<AudioModificationId, ModificationMeta>,
     pub(crate) regions: ObjectTable<PlaybackRegionId, RegionMeta>,
-    /// The readers the app's audio access made: a reader's ref holds its format, the entry its life.
+    /// The readers the app's audio access made: a reader's ref holds its format, the entry its
+    /// life.
     pub(crate) readers: Slab<Arc<crate::audio::ReaderSlot>>,
     /// The readers of host content the app made for the plug-in.
     pub(crate) host_readers: Slab<Arc<crate::host_content::HostReader>>,
-    /// The persistent ids of the audio sources and of the audio modifications: each unique within its kind.
+    /// The persistent ids of the audio sources and of the audio modifications: each unique within
+    /// its kind.
     pub(crate) source_persistent_ids: HashSet<PersistentIdBuf>,
     pub(crate) modification_persistent_ids: HashSet<PersistentIdBuf>,
 }
@@ -179,8 +182,8 @@ impl Tables {
     }
 }
 
-/// The plug-in's side of a controller: its ref and a copy of its interface table (a copy of the part its
-/// `structSize` covers, so a smaller table is read only as far as it goes).
+/// The plug-in's side of a controller: its ref and a copy of its interface table (a copy of the
+/// part its `structSize` covers, so a smaller table is read only as far as it goes).
 pub(crate) struct PluginInstance {
     pub(crate) controller: sys::ARADocumentControllerRef,
     pub(crate) interface: sys::ARADocumentControllerInterface,
@@ -197,7 +200,8 @@ pub(crate) struct ControllerState {
     /// The host instance the plug-in holds a pointer to until the controller is destroyed.
     pub(crate) host_instance: Box<sys::ARADocumentControllerHostInstance>,
     pub(crate) instance: OnceLock<PluginInstance>,
-    /// What render threads read of the regions' head and tail time; absent when the plug-in has no such call.
+    /// What render threads read of the regions' head and tail time; absent when the plug-in has no
+    /// such call.
     pub(crate) head_tail: OnceLock<Arc<HeadTailShared>>,
     pub(crate) tables: Mutex<Tables>,
     pub(crate) pending: Mutex<EventQueue>,
@@ -209,7 +213,8 @@ pub(crate) struct ControllerState {
     /// What the app gave: the audio access.
     pub(crate) services: HostServices,
     guard: PanicCounter<u64>,
-    /// `notifyModelUpdates` is running: the only time the plug-in may send model-update notifications.
+    /// `notifyModelUpdates` is running: the only time the plug-in may send model-update
+    /// notifications.
     pub(crate) in_notify: AtomicBool,
     pub(crate) lifetime: Lifetime,
 }
@@ -257,8 +262,8 @@ impl ControllerState {
         }
     }
 
-    /// Runs one plug-in call under the panic guard. The plug-in is in C and cannot unwind into us, but a
-    /// plug-in written in Rust can, and the app's callbacks run inside these calls.
+    /// Runs one plug-in call under the panic guard. The plug-in is in C and cannot unwind into us,
+    /// but a plug-in written in Rust can, and the app's callbacks run inside these calls.
     pub(crate) fn call<R>(&self, call: &'static str, body: impl FnOnce() -> R) -> Result<R, Error> {
         let _operation = Operation::enter(call);
         self.guard.run(body).map_err(|payload| {
@@ -268,8 +273,8 @@ impl ControllerState {
         })
     }
 
-    /// Runs the body of a callback the plug-in made, under the guard; a panic is counted and answered with
-    /// `fallback`.
+    /// Runs the body of a callback the plug-in made, under the guard; a panic is counted and
+    /// answered with `fallback`.
     pub(crate) fn guarded<R>(&self, fallback: R, body: impl FnOnce() -> R) -> R {
         match self.guard.run(body) {
             Ok(value) => value,
@@ -280,7 +285,8 @@ impl ControllerState {
         }
     }
 
-    /// As [`guarded`](Self::guarded) for a body that has no fallback: `None` when it panicked (counted).
+    /// As [`guarded`](Self::guarded) for a body that has no fallback: `None` when it panicked
+    /// (counted).
     pub(crate) fn try_guarded<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
         match self.guard.run(body) {
             Ok(value) => Some(value),
@@ -291,7 +297,8 @@ impl ControllerState {
         }
     }
 
-    /// `Busy` while an edit cycle or a content reader is open: the calls that need the document idle.
+    /// `Busy` while an edit cycle or a content reader is open: the calls that need the document
+    /// idle.
     pub(crate) fn ensure_idle(&self, call: &'static str) -> Result<(), Error> {
         if self.edit_cycle.is_open() {
             return Err(Error::in_call(
@@ -354,8 +361,8 @@ mod operation {
 }
 pub(crate) use operation::Operation;
 
-/// Frees a caught panic's payload on a thread where freeing is allowed; a thread inside a realtime scope
-/// leaks it instead of panicking in a debug build.
+/// Frees a caught panic's payload on a thread where freeing is allowed; a thread inside a realtime
+/// scope leaks it instead of panicking in a debug build.
 fn dispose(payload: tutti_rt_panic::Payload) {
     if tutti_rt_scope::RealtimeScope::is_inside() {
         std::mem::forget(payload);

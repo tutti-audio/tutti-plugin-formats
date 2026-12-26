@@ -1,11 +1,12 @@
 //! Host refs and the tables behind them.
 //!
 //! The plug-in hands a host ref back in every callback and calls on any thread, so a host ref is a
-//! **key that is looked up**, never a pointer that is dereferenced: `kind:8 | generation:24 | slot:32`. The
-//! kind rejects a source ref used as a region ref, the generation rejects a ref of an object that has been
-//! destroyed (a slot is reused with the generation bumped, and **retired** when the generation would wrap),
-//! and generations start at 1 so a null ref (or the `-1` placeholder) never names a slot. A forged ref can
-//! name only a live object of the same kind in the same controller: it cannot reach freed memory.
+//! **key that is looked up**, never a pointer that is dereferenced:
+//! `kind:8 | generation:24 | slot:32`. The kind rejects a source ref used as a region ref, the
+//! generation rejects a ref of an object that has been destroyed (a slot is reused with the
+//! generation bumped, and **retired** when the generation would wrap), and generations start at 1
+//! so a null ref (or the `-1` placeholder) never names a slot. A forged ref can name only a live
+//! object of the same kind in the same controller: it cannot reach freed memory.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -55,14 +56,15 @@ impl Kind {
 /// The largest generation a slot goes through before it is retired.
 pub(crate) const MAX_GENERATION: u32 = 0x00FF_FFFF;
 
-/// The largest generation of a reader slot: a reader's ref also holds its format (see [`reader_ref`]).
+/// The largest generation of a reader slot: a reader's ref also holds its format (see
+/// [`reader_ref`]).
 pub(crate) const READER_MAX_GENERATION: u32 = 0x7FFF;
 
 /// The host ref of an audio reader: `kind:8 | channels:8 | use64:1 | generation:15 | slot:32`.
 ///
-/// A reader's ref carries the two facts a read needs to fill its buffers with silence (the channel count and
-/// the sample width), so that a read that names a reader or a controller that is gone is still answered the
-/// way the header asks: `kARAFalse` with silence in the buffers.
+/// A reader's ref carries the two facts a read needs to fill its buffers with silence (the channel
+/// count and the sample width), so that a read that names a reader or a controller that is gone is
+/// still answered the way the header asks: `kARAFalse` with silence in the buffers.
 pub(crate) fn reader_ref(handle: Handle, channels: u8, use_64_bit: bool) -> usize {
     (usize::from(Kind::AudioReader as u8) << 56)
         | (usize::from(channels) << 48)
@@ -94,7 +96,8 @@ pub(crate) fn decode_reader(raw: usize) -> Option<ReaderRef> {
     })
 }
 
-/// The place of an entry in a table: a slot and the generation the slot had when the entry was made.
+/// The place of an entry in a table: a slot and the generation the slot had when the entry was
+/// made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Handle {
     pub(crate) slot: u32,
@@ -132,8 +135,8 @@ struct Slot<T> {
     value: Option<T>,
 }
 
-/// A table of entries with generation-checked handles. An entry never moves, a destroyed entry's handle
-/// stays dead and a slot whose generation would wrap is retired.
+/// A table of entries with generation-checked handles. An entry never moves, a destroyed entry's
+/// handle stays dead and a slot whose generation would wrap is retired.
 pub(crate) struct Slab<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
@@ -230,8 +233,8 @@ impl<T> Slab<T> {
     }
 }
 
-/// Where an object stands: its host ref is live from before the plug-in's create call, so a callback made
-/// from inside it resolves.
+/// Where an object stands: its host ref is live from before the plug-in's create call, so a
+/// callback made from inside it resolves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     /// The create call is running: the plug-in's ref is not known yet.
@@ -288,7 +291,8 @@ impl<I: Copy + Eq + Hash, M> ObjectTable<I, M> {
         }
     }
 
-    /// Takes the entry out (a failed create, or the end of a destroy): its handle is dead afterwards.
+    /// Takes the entry out (a failed create, or the end of a destroy): its handle is dead
+    /// afterwards.
     pub(crate) fn remove(&mut self, handle: Handle) -> Option<Entry<I, M>> {
         let entry = self.slab.remove(handle)?;
         self.ids.remove(&entry.id);
@@ -334,8 +338,8 @@ impl<I: Copy + Eq + Hash, M> ObjectTable<I, M> {
         self.slab.values()
     }
 
-    /// Empties the table and returns the plug-in refs of the entries the plug-in knows (a ref of 0 is an
-    /// entry whose create call never returned).
+    /// Empties the table and returns the plug-in refs of the entries the plug-in knows (a ref of 0
+    /// is an entry whose create call never returned).
     pub(crate) fn take_all(&mut self) -> Vec<usize> {
         let handles: Vec<Handle> = self.ids.drain().map(|(_, handle)| handle).collect();
         handles

@@ -1,27 +1,61 @@
-//! The Audio Unit side of ARA: the private properties of a version 2 unit that give its factory and bind it.
+//! ARA for version 2 Audio Units (macOS): finding a unit's factory and binding it.
 //!
 //! * [`factory`] gives the [`Factory`] of a loaded unit.
-//! * [`bind`] binds a unit that has not been used to a [`DocumentController`] and gives its [`ExtensionInstance`].
+//! * [`bind`] binds a unit that has not been used to a [`DocumentController`] and gives its
+//!   [`ExtensionInstance`].
 //! * [`playback_renderer`] makes the playback renderer view over the borrow of the inactive unit.
 //!
-//! ### Which units
+//! # Examples
 //!
-//! ARA reaches a **version 2** unit through these properties. A version 3 unit speaks ARA over a message channel to its
-//! extension, which this crate does not have: here such a unit has no factory. Neither has a unit that the system runs
-//! in a process of its own, as it does a unit of another processor architecture.
+//! From a freshly loaded unit to one that plays a region:
 //!
-//! An ARA unit carries the tag `ARA` in the system's registry (`kARAAudioComponentTag`), so that a host can tell before
-//! it loads the unit. [`factory`] asks the unit itself, tagged or not.
+//! ```no_run
+//! use tutti_ara::au;
+//! use tutti_ara::tutti_au::{Inactive, Plugin};
+//! use tutti_ara::tutti_rt_main_thread::MainThreadMarker;
+//! use tutti_ara::*;
 //!
-//! ### The library outlives what it made
+//! fn open(
+//!     unit: &mut Plugin<Inactive>,
+//!     main: MainThreadMarker,
+//!     audio: impl AudioAccess,
+//!     region: PlaybackRegionId,
+//! ) -> Result<(DocumentController, ExtensionInstance), Box<dyn std::error::Error>> {
+//!     let factory = au::factory(unit)?.ok_or("this unit has no ARA")?;
+//!     let init = factory.initialize(main, Generation::LATEST, AssertMode::Count)?;
+//!     let services = HostServices::builder(audio).build();
+//!     let controller = init.create_controller(main, services, &DocumentProperties::new())?;
 //!
-//! A factory's pointers are valid "as long as the binary is loaded" (`ARAInterface.h`). The system loads and unloads a
-//! unit's library as it likes, so a [`Factory`] keeps a hold of its own on the library its code is in, and may outlive
-//! the unit.
+//!     // Bind before the unit is activated or given any state.
+//!     let mut bound = au::bind(unit, &controller, Roles::all(), Roles::all())?;
 //!
-//! ### Latency
+//!     // ... create the model, with `region` in it, in an edit cycle ...
 //!
-//! Read the unit's latency after [`bind`], and again after the first region is added to a playback renderer.
+//!     au::playback_renderer(&mut bound, unit)?.add_region(region)?;
+//!     Ok((controller, bound))
+//! }
+//! ```
+//!
+//! # Which units
+//!
+//! ARA reaches a **version 2** unit through private properties of the unit. A version 3 unit speaks
+//! ARA over a message channel to its extension, which this crate does not have: here such a unit
+//! has no factory. Neither has a unit that the system runs in a process of its own, as it does a
+//! unit of another processor architecture.
+//!
+//! An ARA unit carries the tag `ARA` in the system's registry (`kARAAudioComponentTag`), so that a
+//! host can tell before it loads the unit. [`factory`] asks the unit itself, tagged or not.
+//!
+//! # The library outlives what it made
+//!
+//! A factory's pointers are valid "as long as the binary is loaded" (`ARAInterface.h`). The system
+//! loads and unloads a unit's library as it likes, so a [`Factory`] keeps the library its code is
+//! in loaded, and may outlive the unit.
+//!
+//! # Latency
+//!
+//! Read the unit's latency after [`bind`], and again after the first region is added to a playback
+//! renderer.
 
 use std::ffi::{CStr, c_void};
 use std::marker::PhantomData;
@@ -40,7 +74,8 @@ use crate::roles::{Bind, ExtensionInstance, Instance, PlaybackRenderer, Roles, c
 /// `kAudioUnitErr_InvalidProperty`: the unit does not have the property.
 const NO_SUCH_PROPERTY: Status = Status::new(-10879);
 
-/// The part of `ARAAudioUnitPlugInExtensionBinding` that the deprecated property has, without the roles.
+/// The part of `ARAAudioUnitPlugInExtensionBinding` that the deprecated property has, without the
+/// roles.
 #[repr(C)]
 struct BindingWithoutRoles {
     magic: sys::OSType,
@@ -61,7 +96,8 @@ const _: () = {
     );
 };
 
-/// The unit's own factory; `None` for a unit that has none, or uses the property's number for something else.
+/// The unit's own factory; `None` for a unit that has none, or uses the property's number for
+/// something else.
 fn read_factory<S: State>(
     plugin: &Plugin<S>,
     call: &'static str,
@@ -91,15 +127,20 @@ fn read_factory<S: State>(
         .ok_or_else(|| Error::malformed(call, "the unit's ARA factory is null"))
 }
 
-/// The ARA [`Factory`] of a loaded unit; `None` for a unit without ARA, and for one that ARA does not reach through
-/// this module (see the [module docs](self)).
+/// The ARA [`Factory`] of a loaded unit; `None` for a unit without ARA, and for one that ARA does
+/// not reach through this module (see the [module docs](self)).
 ///
-/// The factory keeps the unit's library loaded and may outlive the unit. Reading it leaves the unit able to be bound.
+/// The factory keeps the unit's library loaded and may outlive the unit. Reading it leaves the unit
+/// able to be bound.
 ///
 /// # Errors
 ///
-/// [`Malformed`](ErrorKind::Malformed) for a factory the header does not allow (see [`Factory::from_raw`]) and
-/// [`Gone`](ErrorKind::Gone) for a unit that has failed.
+/// [`Malformed`](ErrorKind::Malformed) for a factory the header does not allow (see
+/// [`Factory::from_raw`]) and [`Gone`](ErrorKind::Gone) for a unit that has failed.
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
     const CALL: &str = "read an Audio Unit's ARA factory";
     let Some(raw) = read_factory(plugin, CALL)? else {
@@ -114,8 +155,8 @@ pub fn factory<S: State>(plugin: &Plugin<S>) -> Result<Option<Factory>, Error> {
 ///
 /// # Safety
 ///
-/// `raw` is an ARA factory. The library of its `createDocumentControllerWithDocument` is loaded, and `raw` and all it
-/// points to stay valid, and its address its own, while the [`Factory`] lives.
+/// `raw` is an ARA factory. The library of its `createDocumentControllerWithDocument` is loaded,
+/// and `raw` and all it points to stay valid, and its address its own, while the [`Factory`] lives.
 unsafe fn keep_factory(
     raw: NonNull<sys::ARAFactory>,
     call: &'static str,
@@ -180,7 +221,8 @@ impl Drop for Library {
     }
 }
 
-/// What a bound unit keeps. It is dropped when the unit's last user is gone, a moment before the system closes the unit.
+/// What a bound unit keeps. It is dropped when the unit's last user is gone, a moment before the
+/// system closes the unit.
 struct BoundUnit(Arc<Instance>);
 
 impl Drop for BoundUnit {
@@ -191,34 +233,41 @@ impl Drop for BoundUnit {
 
 const BIND_CALL: &str = "bind an Audio Unit to a document controller";
 
-/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the unit's
-/// [`ExtensionInstance`].
+/// Binds `plugin` to `document` with the roles `assigned` among the `known` ones, and gives the
+/// unit's [`ExtensionInstance`].
 ///
-/// Call it on a unit that has not been used: the header allows the bind "only once during the lifetime of the Audio
-/// Unit", before the unit is activated, given a state or a preset, or asked for its view. The unit's own
-/// `Plugin::keep_until_destroyed` refuses a unit that has been used, before the bind is called.
+/// Call it on a unit that has not been used: the header allows the bind "only once during the
+/// lifetime of the Audio Unit", before the unit is activated, given a state or a preset, or asked
+/// for its view. The unit's own `Plugin::keep_until_destroyed` refuses a unit that has been used,
+/// before the bind is called.
 ///
-/// A unit from before ARA 2 has only the bind without roles, which "is equivalent to the new call with no known roles
-/// set": it gets all three roles, and [`ExtensionInstance::assigned`] says so.
+/// A unit from before ARA 2 has only the bind without roles, which "is equivalent to the new call
+/// with no known roles set": it gets all three roles, and [`ExtensionInstance::assigned`] says so.
 ///
-/// A bind that fails after the unit was asked (a null answer, say) leaves the unit keeping a value that never bound. It
-/// cannot be bound again: drop it and load another.
+/// A bind that fails after the unit was asked (a null answer, say) leaves the unit keeping a value
+/// that never bound. It cannot be bound again: drop it and load another.
 ///
-/// The controller outlives the use of the unit: [`DocumentController::close`] answers `Busy` until the `Plugin` and every
-/// `Parameter`, `ViewRequest` and `View` of it are dropped. Its regions are taken off the
-/// unit then, and the system closes it a little later, maybe after the controller: a plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
+/// The controller outlives the use of the unit: [`DocumentController::close`] answers `Busy` until
+/// the `Plugin` and every `Parameter`, `ViewRequest` and `View` of it are dropped. Its regions are
+/// taken off the unit then, and the system closes it a little later, maybe after the controller: a
+/// plug-in "must handle both potential destruction orders" (`ARAAudioUnit.h`).
 ///
-/// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep a value of its own
-/// with a bound unit.
+/// The bind takes the plugin's one place for `Plugin::keep_until_destroyed`, so the app cannot keep
+/// a value of its own with a bound unit.
 ///
 /// # Errors
 ///
-/// - [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the controller was made for
-///   another format, or when the unit has been used or keeps a value already. The bind has not been called.
+/// - [`InvalidInput`](ErrorKind::InvalidInput) when `assigned` is not inside `known`, when the
+///   controller was made for another format, or when the unit has been used or keeps a value
+///   already. The bind has not been called.
 /// - [`Unsupported`](ErrorKind::Unsupported) when the unit has no ARA factory, as [`factory`] says.
-/// - [`Malformed`](ErrorKind::Malformed) when its factory is not the controller's, or its answer breaks a rule of the
-///   header ([`Roles`] says which).
+/// - [`Malformed`](ErrorKind::Malformed) when its factory is not the controller's, or its answer
+///   breaks a rule of the header ([`Roles`] says which).
 /// - [`Refused`](ErrorKind::Refused) when it does not take the bind, or answers null.
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn bind(
     plugin: &mut Plugin<Inactive>,
     document: &DocumentController,
@@ -330,15 +379,20 @@ fn check_magic(magic: sys::OSType) -> Result<(), Error> {
     }
 }
 
-/// The playback renderer view of `bound`, over the borrow of `plugin`, the unit `bound` was made for.
+/// The playback renderer view of `bound`, over the borrow of `plugin`, the unit `bound` was made
+/// for.
 ///
-/// The borrow of `plugin` lasts as long as the view, so the unit cannot be activated meanwhile: the header allows the
-/// calls only when the unit is "not initialized".
+/// The borrow of `plugin` lasts as long as the view, so the unit cannot be activated meanwhile: the
+/// header allows the calls only when the unit is "not initialized".
 ///
 /// # Errors
 ///
-/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the unit `bound` was made for or the role was not
-/// assigned, [`Gone`](ErrorKind::Gone) when the unit was destroyed.
+/// [`InvalidInput`](ErrorKind::InvalidInput) when `plugin` is not the unit `bound` was made for or
+/// the role was not assigned, [`Gone`](ErrorKind::Gone) when the unit was destroyed.
+///
+/// # Examples
+///
+/// See the [module documentation](self) for an example.
 pub fn playback_renderer<'a>(
     bound: &'a mut ExtensionInstance,
     plugin: &'a mut Plugin<Inactive>,

@@ -10,18 +10,55 @@ use tutti_rt_panic::PanicCounter;
 use crate::controller_state::Operation;
 use crate::value::Generation;
 
-/// What the app wants of the plug-in's debug asserts.
+/// What to do with the plug-in's debug asserts.
+///
+/// They are a debugging aid, never a way to report failure: the header says "it must never be used
+/// for flow control in a shipping product", and a release plug-in does not call the hook. This
+/// crate never asserts to the plug-in.
+///
+/// An ARA plug-in can report that the host broke a rule by calling an assert hook that the host
+/// gives it. The mode is chosen at [`Factory::initialize`](crate::Factory::initialize).
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// use tutti_ara::{AssertMode, Generation};
+///
+/// # let main = main_thread();
+/// // Count asserts while you develop; `AssertMode::Off` gives a released application no hook.
+/// let mode = if cfg!(debug_assertions) { AssertMode::Count } else { AssertMode::Off };
+/// let initialized = factory().initialize(main, Generation::LATEST, mode)?;
+/// assert!(!initialized.failed_assertion());
+/// # Ok::<(), tutti_ara::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AssertMode {
-    /// The binding's handler counts each assert, keeps the first diagnosis and logs it (off the audio thread).
+    /// Count each assert, keep the first one's text and log it, except on an audio thread.
     Count,
-    /// The cell holds null: the plug-in's asserts are suppressed, as in a release build.
+    /// Give the plug-in no hook, as in a release build.
     Off,
 }
 
-/// How many asserts the plug-ins of one generation raised, by category.
+/// How many asserts the plug-ins of one ARA version raised, by category.
+///
+/// See [`Initialized::assertions`](crate::Initialized::assertions).
+///
+/// # Examples
+///
+/// ```
+/// # #[allow(dead_code, unused_imports)]
+/// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+/// # use arrangement::*;
+/// # let main = main_thread();
+/// let initialized = initialized(main);
+/// let asserts = initialized.assertions();
+/// assert_eq!(asserts.invalid_argument + asserts.invalid_thread, 0);
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -47,8 +84,8 @@ pub struct Assertion {
     pub category: i32,
     /// The plug-in's diagnosis, cut to 256 bytes.
     pub diagnosis: String,
-    /// The binding call the thread was in, when the plug-in raised it from inside one (else empty), cut to 64
-    /// bytes.
+    /// The binding call the thread was in, when the plug-in raised it from inside one (else empty),
+    /// cut to 64 bytes.
     pub operation: String,
 }
 
@@ -56,6 +93,9 @@ const DIAGNOSIS_CAPACITY: usize = 256;
 
 pub(crate) struct Cell {
     /// The cell the plug-in is given a pointer to: a function pointer's worth of atomic.
+    /// The header hands out a pointer to a function pointer "so that plug-ins can inject their
+    /// debug code if needed. The pointer must be the same for all instances that use the same API
+    /// generation", so there is one cell per generation and it is writable.
     cell: AtomicUsize,
     counts: [AtomicU64; 5],
     failed: AtomicBool,
@@ -64,9 +104,9 @@ pub(crate) struct Cell {
 
 const OPERATION_CAPACITY: usize = 64;
 
-/// A byte buffer of atomic words: written once by the thread that claimed it, read after it was published.
-/// No lock and no allocation: a `Mutex` allocates its OS lock on first use on some platforms (macOS), which a
-/// handler on a render thread must not do.
+/// A byte buffer of atomic words: written once by the thread that claimed it, read after it was
+/// published. No lock and no allocation: a `Mutex` allocates its OS lock on first use on some
+/// platforms (macOS), which a handler on a render thread must not do.
 struct Bytes<const WORDS: usize>([AtomicU64; WORDS]);
 
 impl<const WORDS: usize> Bytes<WORDS> {
@@ -93,8 +133,8 @@ impl<const WORDS: usize> Bytes<WORDS> {
     }
 }
 
-/// The first assertion: claimed by the first thread to raise one (`state` 0 to 1), filled, then published
-/// (`state` 2, release). The handler never allocates, frees or locks.
+/// The first assertion: claimed by the first thread to raise one (`state` 0 to 1), filled, then
+/// published (`state` 2, release). The handler never allocates, frees or locks.
 struct First {
     state: AtomicU8,
     category: AtomicI32,
@@ -212,7 +252,8 @@ pub(crate) fn acquire(generation: Generation, mode: AssertMode) -> &'static Cell
     &CELLS[i]
 }
 
-/// The last user of the generation resets the cell to the handler, whatever the plug-in wrote into it.
+/// The last user of the generation resets the cell to the handler, whatever the plug-in wrote into
+/// it.
 pub(crate) fn release(generation: Generation) {
     let i = index(generation);
     let mut users = USERS.lock();
@@ -222,8 +263,8 @@ pub(crate) fn release(generation: Generation) {
     }
 }
 
-/// The host's own assert: the one the header names (a read past the end of an archive). It counts in the
-/// generation's cell like a plug-in's, and the first one is kept.
+/// The host's own assert: the one the header names (a read past the end of an archive). It counts
+/// in the generation's cell like a plug-in's, and the first one is kept.
 pub(crate) fn host_assert(generation: Generation, category: i32, diagnosis: &CStr) {
     // SAFETY: the handler's contract is a NUL-terminated string valid for the call.
     unsafe {

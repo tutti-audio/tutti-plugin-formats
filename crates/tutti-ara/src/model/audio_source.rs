@@ -14,13 +14,36 @@ use crate::value::{AudioSourceId, ContentUpdateFlags, ModificationTime, TimeRang
 use tutti_ara_sys as sys;
 
 impl Edit<'_> {
-    /// `createAudioSource`. A new source starts with its samples access disabled: enable it
-    /// ([`enable_samples_access`](DocumentController::enable_samples_access)) before the plug-in may read it.
+    /// Adds an audio source: a recording.
+    ///
+    /// The plug-in cannot read its samples yet. After the edit cycle, call
+    /// [`enable_samples_access`](DocumentController::enable_samples_access).
     ///
     /// # Errors
     ///
-    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id or persistent id the controller holds, a channel
-    /// arrangement of another companion API's data type or a bad channel count.
+    /// Returns [`InvalidInput`](crate::ErrorKind::InvalidInput) for an id or persistent id the
+    /// controller holds, a NUL in the name, a channel count of 0, or a channel arrangement of
+    /// another plug-in format or one that does not fit the channel count, and
+    /// [`Malformed`](crate::ErrorKind::Malformed) if the plug-in returns a null or `-1` ref.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = empty(main);
+    /// let mut edit = controller.edit()?;
+    /// # let properties = take_properties(); // 4 s of stereo at 48 kHz, "vocal-take-1"
+    /// edit.create_audio_source(TAKE, &properties)?;
+    /// // A persistent id belongs to one source only.
+    /// let copy = edit.create_audio_source(AudioSourceId::new(2), &properties);
+    /// assert_eq!(copy.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn create_audio_source(
         &mut self,
@@ -93,14 +116,31 @@ impl Edit<'_> {
         settled.map(|_| ())
     }
 
-    /// `updateAudioSourceProperties`. The sample count, sample rate and channel count may only change while
-    /// the samples access is disabled.
+    /// Changes a recording's properties.
+    ///
+    /// The sample count, sample rate and channel count may change only while access to its samples
+    /// is disabled.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`InvalidInput`](crate::ErrorKind::InvalidInput) for a
-    /// change of those three while access is enabled, a persistent id another source has, or a deactivated
-    /// source.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a change of those three while access is
+    /// enabled, a persistent id another source has, a source set aside for undo, or anything
+    /// [`create_audio_source`](Self::create_audio_source) would refuse.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// # let properties = take_properties();
+    /// edit.update_audio_source(TAKE, &properties.with_name("Vocal, take 1"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_audio_source(
         &mut self,
@@ -168,13 +208,32 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `updateAudioSourceContent`: the content the host provides for the source changed in `range`
-    /// (`None`: everywhere).
+    /// Tells the plug-in that what you know of a recording changed (`updateAudioSourceContent`).
+    ///
+    /// This is about the content your [`ContentAccess`](crate::ContentAccess) offers for it, such
+    /// as a known tempo. `range` is the changed part of the recording, or `None` for all of it.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`InvalidInput`](crate::ErrorKind::InvalidInput) for a
-    /// bad range or a deactivated source.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for a bad range or a source set aside for
+    /// undo.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ContentUpdateFlags;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The user entered the take's tempo; the audio is as it was.
+    /// edit.audio_source_content_changed(TAKE, None, ContentUpdateFlags::SIGNAL_REMAINS_UNCHANGED)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn audio_source_content_changed(
         &mut self,
@@ -213,14 +272,38 @@ impl Edit<'_> {
         })
     }
 
-    /// `deactivateAudioSourceForUndoHistory`: removes the source from the plug-in's model without destroying
-    /// it, or (with `false`) brings it back. Deactivation is not necessarily persistent in the plug-in: call
-    /// it again when restoring. Changing nothing is not a call.
+    /// Sets a source aside for your undo history, or brings it back.
+    ///
+    /// A deactivated source leaves the plug-in's model without being destroyed, so that undo can
+    /// restore it (`deactivateAudioSourceForUndoHistory`). The plug-in need not remember this
+    /// across saving: set it again after a restore. Setting the value it has already does nothing.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) when deactivating a
-    /// source whose modifications are not all deactivated.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`Busy`](crate::ErrorKind::Busy) when deactivating a source whose modifications are not all
+    /// deactivated.
+    ///
+    /// # Examples
+    ///
+    /// A modification goes first, and comes back last:
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// edit.destroy_playback_region(CHORUS)?;
+    ///
+    /// edit.set_audio_modification_deactivated(TUNED, true)?;
+    /// edit.set_audio_source_deactivated(TAKE, true)?;
+    /// // Undo:
+    /// edit.set_audio_source_deactivated(TAKE, false)?;
+    /// edit.set_audio_modification_deactivated(TUNED, false)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn set_audio_source_deactivated(
         &mut self,
@@ -265,12 +348,31 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `destroyAudioSource`.
+    /// Removes an audio source.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, [`Busy`](crate::ErrorKind::Busy) while an audio
-    /// modification refers to the source.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown id, and
+    /// [`Busy`](crate::ErrorKind::Busy) while an audio modification refers to it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// assert_eq!(edit.destroy_audio_source(TAKE).unwrap_err().kind(), ErrorKind::Busy);
+    /// // The region uses the modification, which uses the source.
+    /// edit.destroy_playback_region(CHORUS)?;
+    /// edit.destroy_audio_modification(TUNED)?;
+    /// edit.destroy_audio_source(TAKE)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_audio_source(&mut self, id: AudioSourceId) -> Result<(), Error> {
         const CALL: &str = "destroy an audio source";
@@ -302,29 +404,54 @@ const AUDIO_SOURCE: ObjectKind<AudioSourceId, SourceMeta> = ObjectKind {
 };
 
 impl DocumentController {
-    /// `enableAudioSourceSamplesAccess(true)`: the plug-in may read the source's samples and creates its
-    /// readers in this call. A new source starts disabled. It "is no model graph edit": it is
-    /// called outside an edit cycle, so it is a method of the controller and not of [`Edit`]. Enabling what is
-    /// enabled is not a call.
+    /// Lets the plug-in read a recording's samples.
+    ///
+    /// The plug-in may make its [`AudioReader`](crate::AudioReader)s during this call. A new source
+    /// starts disabled. This "is no model graph edit", so it is called outside an edit cycle.
+    /// Enabling what is enabled does nothing.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown source, [`InvalidInput`](crate::ErrorKind::InvalidInput) for a
-    /// deactivated one.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown source,
+    /// [`InvalidInput`](crate::ErrorKind::InvalidInput) for one set aside for undo, and
+    /// [`Busy`](crate::ErrorKind::Busy) while a content reader is open.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// controller.enable_samples_access(TAKE)?;
+    /// // ...the plug-in analyses and plays the take...
+    /// controller.disable_samples_access(TAKE)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn enable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
         set_access(&self.state, id, true)
     }
 
-    /// `enableAudioSourceSamplesAccess(false)`: a synchronous call that blocks until the reads in flight have
-    /// finished, and makes the plug-in destroy its readers. It aborts a running analysis and "should not be
-    /// (ab-)used to simply 'pause ARA'". **It blocks the main thread**: a reader that waits on the main thread
-    /// would deadlock it. A reader the plug-in did not destroy is dropped when the call returns, and what it
-    /// reads through it later is silence, counted.
+    /// Stops the plug-in reading a recording's samples.
+    ///
+    /// Call it before you change the file behind a source. It stops a running analysis, and the
+    /// header says it "should not be (ab-)used to simply 'pause ARA'".
+    ///
+    /// **The call blocks the main thread** until the reads under way have finished, so a reader
+    /// that waits for the main thread would deadlock. The plug-in destroys its readers inside the
+    /// call. A reader it did not destroy is dropped when the call returns, and later reads through
+    /// it give silence and are counted.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](crate::ErrorKind::NotFound) for an unknown source.
+    /// Returns [`NotFound`](crate::ErrorKind::NotFound) for an unknown source, and
+    /// [`Busy`](crate::ErrorKind::Busy) while a content reader is open.
+    ///
+    /// # Examples
+    ///
+    /// See [`enable_samples_access`](Self::enable_samples_access).
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn disable_samples_access(&mut self, id: AudioSourceId) -> Result<(), Error> {
         set_access(&self.state, id, false)
@@ -332,8 +459,8 @@ impl DocumentController {
 }
 
 impl ControllerState {
-    /// Drops the readers the plug-in still has of the source `id`, the app's readers with them (with no lock
-    /// held). A later read through one is silence, counted.
+    /// Drops the readers the plug-in still has of the source `id`, the app's readers with them
+    /// (with no lock taken). A later read through one is silence, counted.
     fn drop_readers_of(&self, id: AudioSourceId) {
         let leftover = self
             .tables

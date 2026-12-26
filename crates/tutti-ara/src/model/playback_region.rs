@@ -10,13 +10,54 @@ use crate::table::Kind;
 use crate::value::{AudioModificationId, PlaybackRegionId};
 
 impl Edit<'_> {
-    /// `createPlaybackRegion` of `modification`; the sequence is in the properties.
+    /// Adds a playback region: part of `modification`, heard on a track at some time.
+    ///
+    /// The track is named in the properties.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown modification or sequence,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for an id the controller holds, bad times or flags,
-    /// [`Unsupported`](ErrorKind::Unsupported) for transformation flags the factory does not list.
+    /// Returns
+    ///
+    /// - [`NotFound`](ErrorKind::NotFound) for an unknown modification or track;
+    /// - [`InvalidInput`](ErrorKind::InvalidInput) for an id the controller holds, a modification
+    ///   set aside for undo, or times or flags that break the rules of
+    ///   [`PlaybackRegionProperties`];
+    /// - [`Unsupported`](ErrorKind::Unsupported) for transformation flags the factory does not
+    ///   list;
+    /// - [`Busy`](ErrorKind::Busy) if the controller already holds
+    ///   [`max_regions`](crate::HostServicesBuilder::with_max_regions) of them;
+    /// - [`Malformed`](ErrorKind::Malformed) if the plug-in returns a null or `-1` ref.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// use tutti_ara::ErrorKind;
+    ///
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// // The same two seconds again, 16 s into the song.
+    /// let two_seconds = Seconds::new(2.0);
+    /// let repeat = PlaybackRegionProperties::new(
+    ///     VOCALS,
+    ///     TimeRange::new(Seconds::new(0.0), two_seconds),
+    ///     TimeRange::new(Seconds::new(16.0), two_seconds),
+    /// );
+    /// edit.create_playback_region(PlaybackRegionId::new(2), TUNED, &repeat)?;
+    ///
+    /// // Without time-stretching, both durations must be the same.
+    /// let stretched = PlaybackRegionProperties::new(
+    ///     VOCALS,
+    ///     TimeRange::new(Seconds::new(0.0), two_seconds),
+    ///     TimeRange::new(Seconds::new(20.0), Seconds::new(3.0)),
+    /// );
+    /// let refused = edit.create_playback_region(PlaybackRegionId::new(3), TUNED, &stretched);
+    /// assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn create_playback_region(
         &mut self,
@@ -107,13 +148,26 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `updatePlaybackRegionProperties`; the region may move to another sequence.
+    /// Moves, trims or renames a playback region. It may move to another track.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown region or sequence,
-    /// [`InvalidInput`](ErrorKind::InvalidInput) for bad times or flags,
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an unknown region or track,
+    /// [`InvalidInput`](ErrorKind::InvalidInput) for bad times or flags, and
     /// [`Unsupported`](ErrorKind::Unsupported) for transformation flags the factory does not list.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// edit.update_playback_region(CHORUS, &chorus_properties().with_name("chorus"))?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn update_playback_region(
         &mut self,
@@ -160,13 +214,28 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// `destroyPlaybackRegion`. Waits for the [`HeadTailTimes`](crate::HeadTailTimes) asks already inside the
-    /// plug-in for the region (unbounded only by the plug-in's own call); none follows.
+    /// Removes a playback region.
+    ///
+    /// It first waits for [`HeadTailTimes`](crate::HeadTailTimes) calls already inside the plug-in
+    /// for this region (as long as the plug-in's own call takes); no later one reaches it.
     ///
     /// # Errors
     ///
-    /// [`NotFound`](ErrorKind::NotFound) for an unknown id, [`Busy`](ErrorKind::Busy) while a renderer names
-    /// the region.
+    /// Returns [`NotFound`](ErrorKind::NotFound) for an unknown id, and [`Busy`](ErrorKind::Busy)
+    /// while a renderer names the region.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # #[allow(dead_code, unused_imports)]
+    /// # mod arrangement { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/arrangement.inc")); }
+    /// # use arrangement::*;
+    /// # let main = main_thread();
+    /// let mut controller = song(main)?;
+    /// let mut edit = controller.edit()?;
+    /// edit.destroy_playback_region(CHORUS)?;
+    /// # Ok::<(), tutti_ara::Error>(())
+    /// ```
     #[must_use = "the call can be refused before it reaches the plug-in"]
     pub fn destroy_playback_region(&mut self, id: PlaybackRegionId) -> Result<(), Error> {
         const CALL: &str = "destroy a playback region";
