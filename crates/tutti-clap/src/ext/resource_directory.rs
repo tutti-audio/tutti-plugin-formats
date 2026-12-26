@@ -15,8 +15,8 @@ use crate::plugin::{Main, PluginPtr};
 
 /// How a resource directory is shared (`is_shared`).
 ///
-/// A shared directory is common to every plugin instance (read-only content); an exclusive one is the
-/// instance's (read-write content; it is duplicated with the instance).
+/// A shared directory is common to every plugin instance (read-only content); an exclusive one is
+/// the instance's (read-write content; it is duplicated with the instance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -29,6 +29,10 @@ pub enum DirectoryAccess {
 
 impl DirectoryAccess {
     /// CLAP's `is_shared`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginResourceDirectory::set_directory`] for an example.
     #[must_use]
     pub fn is_shared(self) -> bool {
         self == Self::Shared
@@ -50,13 +54,14 @@ impl DirectoryAccess {
 pub enum Collect {
     /// Every resource, the plugin's factory content included.
     All,
-    /// The resources the user made or changed: collecting the plugin's factory content is not necessary
-    /// (resource-directory.h).
+    /// The resources the user made or changed: collecting the plugin's factory content is not
+    /// necessary (resource-directory.h).
     UserContent,
 }
 
 bitflags::bitflags! {
-    /// A set of [`DirectoryAccess`]es: the ones the app serves ([`Host::with_resource_directories`]).
+    /// A set of [`DirectoryAccess`]es: the ones the app serves
+    /// ([`Host::with_resource_directories`]).
     ///
     /// [`Host::with_resource_directories`]: crate::Host::with_resource_directories
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -71,6 +76,11 @@ bitflags::bitflags! {
 
 impl DirectoryAccess {
     /// This access as a one-flag set.
+    ///
+    /// # Examples
+    ///
+    /// See [`Host::with_resource_directories`](crate::Host::with_resource_directories) for an
+    /// example.
     #[must_use]
     pub fn flag(self) -> DirectoryAccesses {
         match self {
@@ -80,13 +90,113 @@ impl DirectoryAccess {
     }
 }
 
-/// The plugin's resource directory (`clap_plugin_resource_directory`); the module page has the how-to.
-/// Every call is `[main-thread]`, in an inactive or an active plugin.
+/// Lets a plugin keep its samples inside the project, so that the project opens on another
+/// computer.
 ///
-/// What the plugin asks of the host arrives as
-/// [`HostEvent::RequestDirectory`](crate::HostEvent::RequestDirectory) and
-/// [`HostEvent::ReleaseDirectory`](crate::HostEvent::ReleaseDirectory); the app answers a request with
-/// [`set_directory`](Self::set_directory).
+/// A *resource* is a file a plugin loads, such as a sample. Ask for this with
+/// [`Plugin::resource_directory`](crate::Plugin::resource_directory), which answers `None` when the
+/// plugin has none to manage. This is `clap_plugin_resource_directory`, a draft. Every call is
+/// `[main-thread]`, in an inactive or an active plugin.
+///
+/// # Examples
+///
+/// Giving a plugin a directory, collecting its files into it and listing them:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_clap_test_plugin::library_path();
+/// # // The test plugin offers its draft extensions only when told to.
+/// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+/// # let test = unsafe { libloading::Library::new(&path) }?;
+/// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+/// # offer(0x7FFF);
+/// # let entry = Entry::open(&path)?;
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use std::path::PathBuf;
+/// use tutti_clap::{Collect, DirectoryAccess};
+///
+/// let mut resources = plugin.resource_directory().ok_or("no resources")?;
+/// let project = std::env::temp_dir().join("my-song");
+/// resources.set_directory(Some(&project), DirectoryAccess::Shared)?;
+/// resources.collect(Collect::All);
+///
+/// let files = resources.files().collect::<Result<Vec<_>, _>>()?;
+/// assert_eq!(files, [PathBuf::from("a/one.wav"), PathBuf::from("b.wav")]);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Using it
+///
+/// A plugin with files of its own (samples, wavetables, a user's presets) can keep them beside the
+/// project instead of in a global folder. It asks the host for a directory; the host answers with a
+/// path it owns, and later asks the plugin to collect its files into it or to list the ones it uses
+/// there. A shared directory is common to every instance (read-only content) and an exclusive one
+/// is the instance's own (read-write content, copied with the instance).
+///
+/// Before the project is saved or the instance is copied, call [`collect`](Self::collect).
+/// [`files`](Self::files) lists, relative to the shared directory, the files the plugin uses there,
+/// which the app may delete when no plugin needs them.
+///
+/// # What the host must do
+///
+/// 1. Offer the extension with
+///    [`Host::with_resource_directories`](crate::Host::with_resource_directories), naming the
+///    [`DirectoryAccesses`] the app serves. A plugin's request for an
+///    access the app never offered is answered false and is not queued.
+/// 2. Read the plugin's requests from [`Plugin::host_events`](crate::Plugin::host_events), on the
+///    main thread.
+/// 3. Answer a request with [`set_directory`](Self::set_directory): create the directory and give
+///    it to the plugin. A release means the plugin is done with the directory, so the app may clean
+///    it up. The directory stays valid until the app sets another or the plugin is destroyed;
+///    `None` clears it.
+///
+/// The host-event queue is bounded
+/// ([`Host::with_command_capacity`](crate::Host::with_command_capacity)); what it refuses is
+/// counted in [`Counts::host_events_lost`](crate::Counts::host_events_lost).
+///
+/// ```no_run
+/// use std::path::Path;
+///
+/// use tutti_clap::{Collect, DirectoryAccess};
+/// use tutti_clap::HostEvent;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// // Answer each directory the plugin asks for under `root`, and list the shared files it uses.
+/// fn answer(plugin: &mut Plugin<Inactive>, root: &Path) -> Result<(), tutti_clap::Error> {
+///     let events: Vec<_> = plugin.host_events().collect(); // the loop below calls the plugin again
+///     for event in events {
+///         if let HostEvent::RequestDirectory { access } = event {
+///             let dir = root.join(match access {
+///                 DirectoryAccess::Shared => "shared",
+///                 _ => "exclusive",
+///             });
+///             let _ = std::fs::create_dir_all(&dir);
+///             if let Some(mut resources) = plugin.resource_directory() {
+///                 resources.set_directory(Some(&dir), access)?;
+///                 resources.collect(Collect::UserContent);
+///             }
+///         }
+///     }
+///     if let Some(mut resources) = plugin.resource_directory() {
+///         for file in resources.files() {
+///             println!("uses {}", file?.display());
+///         }
+///     }
+///     Ok(())
+/// }
+/// # let _ = answer;
+/// ```
+///
+/// # What the plugin asks
+///
+/// A request arrives as [`HostEvent::RequestDirectory`](crate::HostEvent::RequestDirectory), and a
+/// release as [`HostEvent::ReleaseDirectory`](crate::HostEvent::ReleaseDirectory). The app answers
+/// a request with [`set_directory`](Self::set_directory).
 #[derive(Debug)]
 pub struct PluginResourceDirectory<'a, C> {
     view: View<'a, clap_plugin_resource_directory>,
@@ -102,14 +212,42 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
     }
 
     /// Sets the directory the plugin saves its resources in, or clears it with `None`
-    /// (`[main-thread]`). It stays valid until overridden or the plugin is destroyed. CLAP's call is `void`;
-    /// the `Result` is the binding's own argument check.
+    /// (`[main-thread]`). It stays valid until overridden or the plugin is destroyed. CLAP's call
+    /// is `void`; the `Result` is the binding's own argument check.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path is not absolute ("path must be
-    /// absolute", resource-directory.h) or holds a NUL; [`ErrorKind::Malformed`] when the plugin has no
-    /// `set_directory`.
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path is not absolute
+    /// ("path must be absolute", resource-directory.h) or holds a NUL; [`ErrorKind::Malformed`]
+    /// when the plugin has no `set_directory`.
+    ///
+    /// # Examples
+    ///
+    /// A relative path is refused before the plugin sees it:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use std::path::Path;
+    /// use tutti_clap::{DirectoryAccess, ErrorKind};
+    ///
+    /// let mut resources = plugin.resource_directory().ok_or("no resources")?;
+    /// let relative = resources.set_directory(Some(Path::new("samples")), DirectoryAccess::Exclusive);
+    /// assert_eq!(relative.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set_directory(
         &mut self,
         path: Option<&Path>,
@@ -148,9 +286,13 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
         Ok(())
     }
 
-    /// Asks the plugin to put its resources into the directory (`[main-thread]`); `what` says whether
-    /// its factory content is included. Does nothing when the plugin has no `collect`; CLAP's call returns nothing, so there
-    /// is no error to report.
+    /// Asks the plugin to put its resources into the directory (`[main-thread]`); `what` says
+    /// whether its factory content is included. Does nothing when the plugin has no `collect`;
+    /// CLAP's call returns nothing, so there is no error to report.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginResourceDirectory`] for an example.
     pub fn collect(&mut self, what: Collect) {
         if let Some(collect) = self.view.ext().collect {
             // SAFETY: the plugin's own function, on the main thread.
@@ -158,17 +300,20 @@ impl<C: Main> PluginResourceDirectory<'_, C> {
         }
     }
 
-    /// The files the plugin uses in the shared directory, as paths relative to it (`[main-thread]`): the
-    /// count is read now, and each item asks the plugin for one index, growing the binding's own buffer for
-    /// a path longer than it (up to a bound of a mebibyte). A plugin with no `get_files_count` has none.
+    /// The files the plugin uses in the shared directory, as paths relative to it
+    /// (`[main-thread]`): the count is read now, and each item asks the plugin for one index,
+    /// growing the binding's own buffer for a path longer than it (up to a bound of a mebibyte). A
+    /// plugin with no `get_files_count` has none.
     ///
-    /// An item is an [`ErrorKind::Malformed`] `Err` when the plugin has no `get_file_path`, answers -1 for
-    /// an index below the count, answers a path that is not UTF-8, is longer than the bound or changes
-    /// length between the two asks, or answers a path that is absolute, rooted or has a `..` component (the
-    /// host may delete files by these paths, so a path leaving the directory is refused).
+    /// An item is an [`ErrorKind::Malformed`] `Err` when the plugin has no `get_file_path`, answers
+    /// -1 for an index below the count, answers a path that is not UTF-8, is longer than the bound
+    /// or changes length between the two asks, or answers a path that is absolute, rooted or has a
+    /// `..` component (the host may delete files by these paths, so a path leaving the directory is
+    /// refused).
     ///
-    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
-    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants
+    /// every readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the
+    /// first with `?`.
     pub fn files(&mut self) -> Files<'_> {
         let end = self.view.ext().get_files_count.map_or(0, |count| {
             // SAFETY: the plugin's own function, on the main thread.

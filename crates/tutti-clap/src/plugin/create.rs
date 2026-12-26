@@ -21,8 +21,8 @@ use std::ffi::{CStr, c_char};
 use std::ptr::NonNull;
 use std::sync::Arc;
 
-/// Whether a descriptor of `factory` has the id `id`. The ids are compared as bytes, so a descriptor that
-/// [`read_descriptor`] refuses still counts.
+/// Whether a descriptor of `factory` has the id `id`. The ids are compared as bytes, so a
+/// descriptor that [`read_descriptor`] refuses still counts.
 ///
 /// # Safety
 ///
@@ -58,8 +58,8 @@ type CreateFn = unsafe extern "C" fn(
 ///
 /// # Safety
 ///
-/// `create` is the `create_plugin` of `factory`, a plugin factory of a loaded library, and `block` outlives the
-/// plugin.
+/// `create` is the `create_plugin` of `factory`, a plugin factory of a loaded library, and `block`
+/// outlives the plugin.
 unsafe fn new_plugin(
     factory: NonNull<clap_plugin_factory>,
     create: CreateFn,

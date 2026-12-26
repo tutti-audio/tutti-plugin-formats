@@ -12,11 +12,75 @@ use crate::ext::configurable_audio_ports::{ConfigurationRequest, PortDetails, bu
 use crate::host_state::HostState;
 use crate::plugin::{Inactive, Main, PluginPtr};
 
-/// The plugin's extensible audio ports (`clap_plugin_extensible_audio_ports`); the module page has the
-/// how-to.
+/// Adds and removes a plugin's ports, such as one more sidechain input the user asks for.
 ///
-/// Both calls are `[main-thread & !active]`: they exist on the view of an [`Inactive`] plugin only, and
-/// the view is `!Send` and `!Sync` like every view.
+/// A *port* is one bundle of audio channels going into or out of a plugin. Ask for this with
+/// [`Plugin::extensible_audio_ports`](crate::Plugin::extensible_audio_ports), which answers `None`
+/// when the plugin's ports are fixed. This is `clap_plugin_extensible_audio_ports`, a draft.
+///
+/// # Examples
+///
+/// Adding a mono output and removing it again:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_clap_test_plugin::library_path();
+/// # // The test plugin offers its draft extensions only when told to.
+/// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+/// # let test = unsafe { libloading::Library::new(&path) }?;
+/// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+/// # offer(0x7FFF);
+/// # let entry = Entry::open(&path)?;
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{Direction, PortDetails};
+/// use tutti_clap::tutti_buffers::ChannelCount;
+///
+/// let mut ports = plugin.extensible_audio_ports().ok_or("fixed ports")?;
+/// ports.add_port(Direction::Output, ChannelCount::MONO, None, PortDetails::None)?;
+/// // The port list changed: read it again before processing.
+/// ports.remove_port(Direction::Output, 1)?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Adding an input to a mixer plugin, then dropping its first:
+///
+/// ```no_run
+/// use tutti_clap::{Direction, PortType};
+/// use tutti_clap::PortDetails;
+/// use tutti_clap::tutti_buffers::ChannelCount;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// // Give a mixer plugin one more stereo input, then drop its first input.
+/// fn grow(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+///     if let Some(mut ports) = plugin.extensible_audio_ports() {
+///         ports.add_port(Direction::Input, ChannelCount::STEREO, Some(PortType::Stereo), PortDetails::None)?;
+///         ports.remove_port(Direction::Input, 0)?;
+///     }
+///     Ok(())
+/// }
+/// # let _ = grow;
+/// ```
+///
+/// # Using it
+///
+/// It is for a plugin whose port list is not fixed, such as a mixer or a modular rack that grows an
+/// input per source.
+///
+/// 1. [`add_port`](Self::add_port) appends a port, or [`remove_port`](Self::remove_port) removes
+///    the one at an index. The port a call describes has the fields of a
+///    [`ConfigurationRequest`] bar the index.
+/// 2. Read the plugin's ports again with [`Plugin::audio_ports`](crate::Plugin::audio_ports) before
+///    the next activation; [`Plugin::activate`](crate::Plugin::activate) reads them too.
+///
+/// # When ports can change
+///
+/// Both calls are `[main-thread & !active]`: they exist on the view of an [`Inactive`] plugin only,
+/// and the view is `!Send` and `!Sync` like every view.
 ///
 /// ```compile_fail,E0599
 /// # use tutti_clap::{Active, Plugin};
@@ -28,6 +92,10 @@ use crate::plugin::{Inactive, Main, PluginPtr};
 ///     let _ = ports.add_port(Direction::Input, ChannelCount::STEREO, None, PortDetails::None);
 /// }
 /// ```
+///
+/// # Specification
+///
+/// `extensible-audio-ports.h` (draft, `clap.extensible-audio-ports/1`).
 #[derive(Debug)]
 pub struct PluginExtensibleAudioPorts<'a, C> {
     view: View<'a, clap_plugin_extensible_audio_ports>,
@@ -48,30 +116,21 @@ impl<'a, C: Main> PluginExtensibleAudioPorts<'a, C> {
 impl PluginExtensibleAudioPorts<'_, Inactive> {
     /// Asks the plugin to add a port at the end of its list (`[main-thread & !active]`).
     ///
-    /// `port_type` and `details` follow [`ConfigurationRequest`]: a surround port has a map of one distinct
-    /// id per channel, an ambisonic port a config, any other port no details. A `None` type passes no type
-    /// to the plugin. After `Ok` the plugin's port list has changed: read it again.
+    /// `port_type` and `details` follow [`ConfigurationRequest`]: a surround port has a map of one
+    /// distinct id per channel, an ambisonic port a config, any other port no details. A `None`
+    /// type passes no type to the plugin. After `Ok` the plugin's port list has changed: read it
+    /// again.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `details` does not match `port_type`,
-    /// a surround map is not one distinct CLAP channel id per channel, a mono or stereo port has the wrong
-    /// channel count, or the type holds a NUL; [`ErrorKind::Refused`] when the plugin returns false;
-    /// [`ErrorKind::Malformed`] when it has no `add_port`.
+    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `details` does not match
+    /// `port_type`, a surround map is not one distinct CLAP channel id per channel, a mono or
+    /// stereo port has the wrong channel count, or the type holds a NUL; [`ErrorKind::Refused`]
+    /// when the plugin returns false; [`ErrorKind::Malformed`] when it has no `add_port`.
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// # use tutti_clap::Direction;
-    /// # use tutti_clap::PortDetails;
-    /// use tutti_clap::tutti_buffers::ChannelCount;
-    /// # use tutti_clap::{Inactive, Plugin};
-    /// fn add_mono_output(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
-    ///     let Some(mut ports) = plugin.extensible_audio_ports() else { return Ok(()) };
-    ///     ports.add_port(Direction::Output, ChannelCount::MONO, None, PortDetails::None)
-    /// }
-    /// # let _ = add_mono_output;
-    /// ```
+    /// See [`PluginExtensibleAudioPorts`] for an example.
     pub fn add_port(
         &mut self,
         direction: Direction,
@@ -113,13 +172,17 @@ impl PluginExtensibleAudioPorts<'_, Inactive> {
         if done { Ok(()) } else { Err(refused()) }
     }
 
-    /// Asks the plugin to remove the port at `index` of `direction` (`[main-thread & !active]`). After
-    /// `Ok` the plugin's port list has changed: read it again.
+    /// Asks the plugin to remove the port at `index` of `direction` (`[main-thread & !active]`).
+    /// After `Ok` the plugin's port list has changed: read it again.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin returns false (an index it does not have, or a port it keeps);
-    /// [`ErrorKind::Malformed`] when it has no `remove_port`.
+    /// [`ErrorKind::Refused`] when the plugin returns false (an index it does not have, or a port
+    /// it keeps); [`ErrorKind::Malformed`] when it has no `remove_port`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginExtensibleAudioPorts`] for an example.
     pub fn remove_port(&mut self, direction: Direction, index: u32) -> Result<(), Error> {
         let refused = || {
             Error::new(

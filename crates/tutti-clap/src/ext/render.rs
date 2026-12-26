@@ -61,8 +61,63 @@ impl TryFrom<i32> for RenderMode {
     }
 }
 
-/// The plugin's render hook (`clap_plugin_render`): [`has_hard_realtime_requirement`](Self::has_hard_realtime_requirement)
-/// and [`set`](Self::set), both `[main-thread]`.
+/// Tells a plugin whether it renders live or offline, so that a bounce can sound its best.
+///
+/// In an *offline* render nobody waits for the audio in real time, and a plugin may use costlier
+/// algorithms. Ask for this with [`Plugin::render`](crate::Plugin::render), which answers `None`
+/// when the plugin makes no difference. This is `clap_plugin_render`, and both calls are
+/// `[main-thread]`.
+///
+/// # Examples
+///
+/// Switching to offline rendering before a bounce:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::RenderMode;
+///
+/// let render = plugin.render().ok_or("no render modes")?;
+/// // A plugin that drives hardware cannot run faster or slower than real time.
+/// assert!(!render.has_hard_realtime_requirement());
+/// render.set(RenderMode::Offline)?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Switching to offline before a bounce:
+///
+/// ```no_run
+/// use tutti_clap::RenderMode;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// fn go_offline(plugin: &mut Plugin<Inactive>) -> Result<bool, tutti_clap::Error> {
+///     let Some(render) = plugin.render() else { return Ok(true) };
+///     if render.has_hard_realtime_requirement() {
+///         return Ok(false);
+///     }
+///     render.set(RenderMode::Offline)?;
+///     Ok(true)
+/// }
+/// ```
+///
+/// # Using it
+///
+/// 1. [`has_hard_realtime_requirement`](Self::has_hard_realtime_requirement) says whether an
+///    offline render is allowed at all. A plugin that proxies a hardware device cannot be rendered
+///    faster than the device runs.
+/// 2. [`set`](Self::set) with [`RenderMode::Offline`] before an offline render and
+///    [`RenderMode::Realtime`] after it. The default is realtime.
+///
+/// A plugin with a hard realtime requirement refuses `Offline`, which is
+/// [`ErrorKind::Refused`]. The audio thread has no view. The extension
+/// is the host's to call; it has no [`HostExtensions`](crate::HostExtensions) flag and raises no
+/// notice.
 #[derive(Debug)]
 pub struct PluginRender<'a, C> {
     view: View<'a, clap_plugin_render>,
@@ -79,8 +134,8 @@ impl<'a, C: Main> PluginRender<'a, C> {
         })
     }
 
-    /// Whether the plugin has a hard requirement to process in real time (`[main-thread]`), as a plugin that
-    /// proxies a hardware device does; `false` when the plugin has no such function.
+    /// Whether the plugin has a hard requirement to process in real time (`[main-thread]`), as a
+    /// plugin that proxies a hardware device does; `false` when the plugin has no such function.
     #[must_use]
     pub fn has_hard_realtime_requirement(&self) -> bool {
         self.view
@@ -94,13 +149,17 @@ impl<'a, C: Main> PluginRender<'a, C> {
 
     /// Sets the render mode (`[main-thread]`); the plugin keeps it until the next call.
     ///
-    /// While it renders offline, its audio-thread calls run in no [`RealtimeScope`](tutti_rt_scope::RealtimeScope): it may
-    /// block there.
+    /// While it renders offline, its audio-thread calls run in no
+    /// [`RealtimeScope`](tutti_rt_scope::RealtimeScope): it may block there.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the mode could not be applied; [`ErrorKind::Malformed`] when the plugin has
-    /// no `set`.
+    /// [`ErrorKind::Refused`] when the mode could not be applied; [`ErrorKind::Malformed`] when the
+    /// plugin has no `set`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginRender`] for an example.
     pub fn set(&self, mode: RenderMode) -> Result<(), Error> {
         let set = self.view.ext().set.ok_or_else(|| {
             Error::new(

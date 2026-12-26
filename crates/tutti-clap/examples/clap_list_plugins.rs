@@ -1,4 +1,6 @@
-//! Lists the plugins of a CLAP library: `cargo run --example clap_list_plugins -- path/to/plugin.clap`.
+//! Lists the plugins in a CLAP library.
+//!
+//! Run it with `cargo run --example clap_list_plugins -- path/to/plugin.clap`.
 //!
 //! It opens the library, prints the CLAP version it implements, and prints each descriptor of its plugin
 //! factory with the features it declares. A descriptor the binding cannot read (a string that is not UTF-8,

@@ -1,35 +1,54 @@
 # tutti-clap
 
-A safe Rust binding to [CLAP](https://github.com/free-audio/clap) 1.2.10, the CLever Audio Plugin API, for **hosts**:
-load a `.clap` library, list its plugins, create, activate and process them, and read what a plugin asks of its host.
+[![license](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue)](#license)
+[![rust](https://img.shields.io/badge/rust-1.100%2B-orange)](https://github.com/tutti-audio/tutti-plugin-formats#installing)
+[![ci](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml)
 
-It is a plain mirror of CLAP's own design: CLAP's names (minus `clap_` and `get_`), CLAP's
-threading rules as types (a call off its thread or state does not compile). It holds no policy: it starts no thread,
-scans no directory and opens no audio device.
+Load CLAP audio plugins and run them inside your program.
+
+- List the instruments and effects in a `.clap` file.
+- Send a plugin audio and notes, and get its sound back.
+- Change its settings, save and restore them, and open its window.
+
+It is a safe Rust binding to the host side of [CLAP](https://github.com/free-audio/clap) 1.2.10, the
+CLever Audio Plugin API. A *host* is the program that loads plugins. The binding starts no thread, scans
+no folder and opens no audio device: your program does.
+
+## Example
+
+```toml
+[dependencies]
+tutti-clap = { git = "https://github.com/tutti-audio/tutti-plugin-formats", rev = "<commit>" }
+```
 
 ```rust,no_run
 use tutti_clap::Entry;
 
-let entry = Entry::open("/usr/lib/clap/example.clap")?;
-let factory = entry.plugin_factory().expect("a plugin factory");
-for descriptor in factory.descriptors() {
-    println!("{}", descriptor?);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    let factory = entry.plugin_factory().ok_or("no plugins in this file")?;
+    for descriptor in factory.descriptors() {
+        println!("{}", descriptor?);
+    }
+    Ok(())
 }
-# Ok::<(), tutti_clap::Error>(())
 ```
 
-The crate documentation has an "I want to..." index, the full lifecycle, the threading model, the host-side poll loop,
-how to act on a plugin's requests (restart included), the error table and a runnable first host. See
-`examples/clap_list_plugins.rs`, `examples/clap_offline_render.rs` and the two-thread `examples/clap_realtime_host.rs`.
+Loading a plugin runs its code: the binding checks every call you make, but cannot make a plugin's own
+code safe.
 
-Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in
-the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#installing).
+## More
 
-Loading a plugin library runs its code: the binding makes every call checkable from safe Rust, but cannot make a
-plugin's own code safe.
+`cargo doc --open -p tutti-clap` has a complete first host that plays a block of audio, the life of a
+plugin, the threading rules and the errors. The `examples/` folder has a plugin lister, an offline
+render and a two-thread real-time host.
 
-Cargo features, both off by default: `unstable-drafts` (CLAP's draft extensions, outside semver) and `serde` (the
-plain data types).
+The crate is not on crates.io yet: depend on the repository by commit, as described under
+[Installing](https://github.com/tutti-audio/tutti-plugin-formats#installing). It needs Rust 1.100 or
+newer.
+
+Cargo features, both off by default: `unstable-drafts` (CLAP's draft extensions, outside semver) and
+`serde` (the plain data types).
 
 Part of [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats).
 

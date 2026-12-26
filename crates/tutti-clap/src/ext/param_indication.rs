@@ -17,7 +17,10 @@ use crate::error::{Error, ErrorKind, UnknownValue};
 use crate::ext::View;
 use crate::plugin::{Main, PluginPtr};
 
-/// What the host does with the automation of a parameter (`CLAP_PARAM_INDICATION_AUTOMATION_*`).
+/// Whether the host is playing or recording automation of a parameter.
+///
+/// *Automation* is a parameter change the host recorded and plays back. These are CLAP's
+/// `CLAP_PARAM_INDICATION_AUTOMATION_*`.
 ///
 /// # Examples
 ///
@@ -40,7 +43,8 @@ pub enum AutomationState {
     Playing,
     /// The host is recording an automation on the parameter.
     Recording,
-    /// The host should play an automation, but the user is adjusting the parameter and overrides it.
+    /// The host should play an automation, but the user is adjusting the parameter and overrides
+    /// it.
     Overriding,
 }
 
@@ -71,11 +75,65 @@ impl TryFrom<u32> for AutomationState {
     }
 }
 
-/// The plugin's parameter-indication hook (`clap_plugin_param_indication`): [`set_mapping`](Self::set_mapping)
-/// and [`set_automation`](Self::set_automation), both `[main-thread]`.
+/// The marks a plugin draws on a knob to show that a controller or automation drives it.
 ///
-/// The same ABI answers to the stable id and to its `_COMPAT` id. Indications are not saved in the plugin's
-/// state and are off by default (param-indication.h).
+/// The user sees them in the plugin's window: a colour on the knob, the name of the hardware
+/// control mapped to it, or a sign that automation is playing. Ask for this with
+/// [`Plugin::param_indication`](crate::Plugin::param_indication), which answers `None` when the
+/// plugin draws no marks. Both calls are `[main-thread]`.
+///
+/// The marks are not saved in the plugin's state and are off by default (param-indication.h).
+///
+/// # Examples
+///
+/// Showing that knob "M1" of a controller drives parameter 7, and that automation plays it:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::AutomationState;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// let marks = plugin.param_indication().ok_or("no marks")?;
+/// let gain = ParamId::new(7);
+/// marks.set_mapping(gain, true, None, Some("M1"), Some("Macro knob 1"))?;
+/// marks.set_automation(gain, AutomationState::Playing, None)?;
+/// // A label is a C string, so it cannot hold a NUL.
+/// assert!(marks.set_mapping(gain, true, None, Some("M\0"), None).is_err());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The same ABI answers to the stable id and to its `_COMPAT` id.
+///
+/// Marking a parameter as mapped and recording:
+///
+/// ```no_run
+/// use tutti_clap::AutomationState;
+/// use tutti_clap::{Inactive, Plugin};
+/// use tutti_clap::rgb::RGBA8;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// fn indicate(plugin: &mut Plugin<Inactive>, id: ParamId) -> Result<(), tutti_clap::Error> {
+///     let Some(indication) = plugin.param_indication() else { return Ok(()) };
+///     let red = RGBA8 { r: 255, g: 0, b: 0, a: 255 };
+///     indication.set_mapping(id, true, Some(red), Some("CC 7"), Some("Mapped to the volume knob"))?;
+///     indication.set_automation(id, AutomationState::Recording, Some(red))
+/// }
+/// ```
+///
+/// # Using it
+///
+/// Call [`set_mapping`](Self::set_mapping) when the user maps or unmaps a controller to a
+/// parameter, and [`set_automation`](Self::set_automation) when the automation state of a parameter
+/// changes. The plugin does not answer either. The view exists on an [`Inactive`](crate::Inactive)
+/// or an [`Active`](crate::Active) plugin. The extension flows from the host to the plugin, so it
+/// has no [`HostExtensions`](crate::HostExtensions) flag and no notice to act on.
 #[derive(Debug)]
 pub struct PluginParamIndication<'a, C> {
     view: View<'a, clap_plugin_param_indication>,
@@ -104,14 +162,20 @@ impl<C: Main> PluginParamIndication<'_, C> {
         })
     }
 
-    /// Sets or clears a mapping indication (`[main-thread]`): `has_mapping` says whether the parameter has
-    /// a mapping; `color` highlights the control, `label` is a small text on the knob naming the hardware
-    /// controller, and `description` is a tooltip text describing the mapping.
+    /// Sets or clears the mark for a parameter a hardware control is mapped to (`[main-thread]`).
+    ///
+    /// `has_mapping` says whether the parameter has a mapping. `color` highlights the control,
+    /// `label` is a small text on the knob naming the hardware controller, and `description` is a
+    /// tooltip that describes the mapping.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `label` or `description` holds a NUL;
-    /// [`ErrorKind::Malformed`] when the plugin has no `set_mapping`.
+    /// Returns [`ErrorKind::InvalidInput`], without calling the plugin, if `label` or `description`
+    /// holds a NUL, and [`ErrorKind::Malformed`] if the plugin has no `set_mapping`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginParamIndication`] for an example.
     pub fn set_mapping(
         &self,
         id: ParamId,
@@ -149,11 +213,15 @@ impl<C: Main> PluginParamIndication<'_, C> {
         Ok(())
     }
 
-    /// Sets or clears an automation indication (`[main-thread]`): `color` is the colour to show it in.
+    /// Sets or clears the automation mark of a parameter, shown in `color` (`[main-thread]`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the plugin has no `set_automation`.
+    /// Returns [`ErrorKind::Malformed`] if the plugin has no `set_automation`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginParamIndication`] for an example.
     pub fn set_automation(
         &self,
         id: ParamId,

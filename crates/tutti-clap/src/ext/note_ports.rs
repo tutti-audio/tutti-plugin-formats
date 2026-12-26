@@ -101,8 +101,8 @@ impl From<NoteDialect> for NoteDialects {
 }
 
 bitflags! {
-    /// What a plugin asks the host to rescan (`clap_host_note_ports::rescan`); the ones asked arrive in
-    /// [`Notices::note_ports`](Notices::note_ports).
+    /// What a plugin asks the host to rescan (`clap_host_note_ports::rescan`); the ones asked
+    /// arrive in [`Notices::note_ports`](Notices::note_ports).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct NotePortsRescan: u32 {
@@ -129,17 +129,90 @@ pub struct NotePortInfo {
 }
 
 impl NotePortInfo {
-    /// The channels of every note port: a note's channel is "0..15, same as MIDI1 Channel Number" (events.h).
+    /// The channels of every note port: a note's channel is "0..15, same as MIDI1 Channel Number"
+    /// (events.h).
     pub const CHANNELS: ChannelCount = ChannelCount::from_count(16);
 }
 
-/// The note ports a plugin describes (`clap_plugin_note_ports`).
+/// Where a plugin takes notes in and sends them out, and which kind of note messages it
+/// understands.
 ///
-/// Taken with [`Plugin::note_ports`](crate::Plugin::note_ports). "The note ports scan has to be done
-/// while the plugin is deactivated" (note-ports.h), but the plugin may rescan its port names while it is
-/// active (`CLAP_NOTE_PORTS_RESCAN_NAMES`), and the host reads them right away: the reads exist on the view of
-/// an [`Inactive`](crate::Inactive) or an [`Active`](crate::Active) plugin. Every method is
-/// `[main-thread]`. See the module.
+/// A *note port* is one stream of notes, as a MIDI input is. Its *dialects* are the message formats
+/// it takes. Ask for this with [`Plugin::note_ports`](crate::Plugin::note_ports), which answers
+/// `None` when the plugin has no note ports. This is `clap_plugin_note_ports`.
+///
+/// # Examples
+///
+/// Choosing what to send an instrument's note input:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{Direction, NoteDialect, NoteDialects};
+///
+/// let ports = plugin.note_ports().ok_or("no note ports")?;
+/// let input = ports.port(0, Direction::Input)?;
+/// assert_eq!(input.name, "notes in");
+/// assert_eq!(input.preferred_dialect, NoteDialect::Clap);
+/// assert!(input.supported_dialects.contains(NoteDialects::MIDI));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The input ports that take MIDI 1.0:
+///
+/// ```no_run
+/// use tutti_clap::Direction;
+/// use tutti_clap::NoteDialects;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// /// The indices of the input ports that take MIDI 1.0.
+/// fn midi_inputs(plugin: &mut Plugin<Inactive>) -> Result<Vec<usize>, tutti_clap::Error> {
+///     let Some(ports) = plugin.note_ports() else {
+///         return Ok(Vec::new());
+///     };
+///     let mut found = Vec::new();
+///     for (index, port) in ports.ports(Direction::Input).enumerate() {
+///         if port?.supported_dialects.contains(NoteDialects::MIDI) {
+///             found.push(index);
+///         }
+///     }
+///     Ok(found)
+/// }
+/// # let _ = midi_inputs;
+/// ```
+///
+/// # Using it
+///
+/// A plugin takes notes in (an instrument) or gives them out (a note effect, an arpeggiator). Each
+/// port speaks one or more [dialects](NoteDialects) and prefers one. The events themselves go
+/// through `process`: see [`Process`](crate::Process) and [`Event`](crate::Event). The index of a
+/// port is the port number events name. Send a port the events of a dialect in
+/// [`NotePortInfo::supported_dialects`]; [`preferred_dialect`](NotePortInfo::preferred_dialect) is
+/// the one the plugin likes best.
+///
+/// # What the host must do
+///
+/// The plugin asks which dialects the host sends, and tells the host its ports changed. Both exist
+/// only when the app offers them with [`Host::with_note_ports`](crate::Host::with_note_ports),
+/// which takes the [`NoteDialects`] the app can send: `supported_dialects` answers with exactly
+/// that set. When [`Notices::note_ports`](crate::Notices::note_ports) is not empty after
+/// [`Plugin::take_notices`](crate::Plugin::take_notices), read the ports again. For
+/// [`NAMES`](NotePortsRescan::NAMES) alone that is on the live plugin. For
+/// [`ALL`](NotePortsRescan::ALL), [deactivate](crate::Plugin::deactivate) the plugin, read, and
+/// activate it again. The flags come as the plugin sent them.
+///
+/// # When the ports can be read
+///
+/// "The note ports scan has to be done while the plugin is deactivated" (note-ports.h), but the
+/// plugin may rename its ports while it is active (`CLAP_NOTE_PORTS_RESCAN_NAMES`), and the host
+/// reads the names right away. So the reads exist on the view of an [`Inactive`](crate::Inactive)
+/// or an [`Active`](crate::Active) plugin. Every method is `[main-thread]`.
 #[derive(Debug)]
 pub struct PluginNotePorts<'a, C> {
     view: View<'a, clap_plugin_note_ports>,
@@ -158,17 +231,39 @@ impl<C: Main> PluginNotePorts<'_, C> {
 impl<'a, C: Main> PluginNotePorts<'a, C> {
     /// The ports of one direction in index order (`[main-thread]`), as owned copies.
     ///
-    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
-    /// fused and clones. [`port`](Self::port) reads one port by its index, the index `process` names it by.
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`),
+    /// is fused and clones. [`port`](Self::port) reads one port by its index, the index `process`
+    /// names it by.
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no
-    /// `get` or answers false for an index below its count, a port's id is `CLAP_INVALID_ID`, its preferred
-    /// dialect is not one dialect, or a string is not UTF-8.
+    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get` or answers false
+    /// for an index below its count, a port's id is `CLAP_INVALID_ID`, its preferred dialect is not
+    /// one dialect, or a string is not UTF-8.
     ///
-    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
-    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants
+    /// every readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the
+    /// first with `?`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::Direction;
+    ///
+    /// let ports = plugin.note_ports().ok_or("no note ports")?;
+    /// for port in ports.ports(Direction::Output) {
+    ///     assert_eq!(port?.name, "notes out");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn ports(&self, direction: Direction) -> NotePortInfos<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {
@@ -182,9 +277,13 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] when the plugin has no such port;
-    /// [`ErrorKind::Malformed`] when the plugin has no `get`, the port's id is `CLAP_INVALID_ID`, its
-    /// preferred dialect is not one dialect, or a string is not UTF-8.
+    /// [`ErrorKind::NotFound`] when the plugin has no such port; [`ErrorKind::Malformed`] when the
+    /// plugin has no `get`, the port's id is `CLAP_INVALID_ID`, its preferred dialect is not one
+    /// dialect, or a string is not UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginNotePorts`] for an example.
     pub fn port(&self, index: u32, direction: Direction) -> Result<NotePortInfo, Error> {
         let not_found = || {
             Error::new(
@@ -226,7 +325,8 @@ impl<'a, C: Main> PluginNotePorts<'a, C> {
     }
 }
 
-/// The ports of a [`PluginNotePorts`] view in one direction, in index order: see [`PluginNotePorts::ports`].
+/// The ports of a [`PluginNotePorts`] view in one direction, in index order: see
+/// [`PluginNotePorts::ports`].
 pub struct NotePortInfos<'v, 'a, C>(Walk<'v, PluginNotePorts<'a, C>>, Direction);
 
 impl<C> Clone for NotePortInfos<'_, '_, C> {

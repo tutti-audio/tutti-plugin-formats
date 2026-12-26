@@ -12,7 +12,10 @@ use crate::ext::{View, Walk, field};
 use crate::plugin::{Main, PluginPtr};
 use crate::string_sizes::CLAP_NAME_SIZE;
 
-/// The name of a note (`clap_note_name`): `None` is CLAP's `-1`, "every".
+/// The name a plugin gives a note, such as "Kick" for a drum (`clap_note_name`).
+///
+/// `None` in `port`, `key` or `channel` is CLAP's `-1`, "every". See [`PluginNoteName`] for an
+/// example.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -27,8 +30,67 @@ pub struct NoteName {
     pub channel: Option<MidiChannel>,
 }
 
-/// The plugin's note-name hook (`clap_plugin_note_name`): [`note_names`](Self::note_names),
-/// `[main-thread]`.
+/// The names a plugin gives its notes, for a piano roll to print beside each key.
+///
+/// A drum machine names the key that plays each drum. Ask for this with
+/// [`Plugin::note_name`](crate::Plugin::note_name), which answers `None` when the plugin names no
+/// notes.
+///
+/// # Examples
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// let names = plugin.note_name().ok_or("no note names")?;
+/// let kick = names.note_names().next().ok_or("an empty list")??;
+/// assert_eq!(kick.name, "Kick");
+/// assert_eq!(kick.key.map(|key| key.get()), Some(36));
+/// assert_eq!((kick.port, kick.channel), (None, None), "on every port and channel");
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The name of a drum key:
+///
+/// ```no_run
+/// use tutti_clap::PortIndex;
+/// use tutti_clap::{Inactive, Plugin};
+/// use tutti_clap::tutti_midi1::channel_voice::NoteNumber;
+///
+/// fn kick(plugin: &mut Plugin<Inactive>) -> Result<Option<String>, tutti_clap::Error> {
+///     let Some(names) = plugin.note_name() else { return Ok(None) };
+///     let key = NoteNumber::new(36);
+///     for name in names.note_names() {
+///         let name = name?;
+///         if name.key == key && name.port.is_none_or(|port| Some(port) == PortIndex::new(0)) {
+///             return Ok(Some(name.name));
+///         }
+///     }
+///     Ok(None)
+/// }
+/// ```
+///
+/// # Using it
+///
+/// A [`NoteName`] names a key on a note port and a channel; each of the three may be "every"
+/// (`None`, CLAP's `-1`), so one entry can name a key on all channels. The view exists on an
+/// [`Inactive`](crate::Inactive) or an [`Active`](crate::Active) plugin and is `[main-thread]`.
+///
+/// # What the host must do
+///
+/// A host that offers [`HostExtensions::NOTE_NAME`](crate::HostExtensions::NOTE_NAME) with
+/// [`Host::with_extensions`](crate::Host::with_extensions) promises to scan the names again after
+/// [`Changed::NOTE_NAME`](crate::Changed::NOTE_NAME) shows in
+/// [`Notices::changed`](crate::Notices::changed).
+///
+/// # Specification
+///
+/// `note-name.h`.
 #[derive(Debug)]
 pub struct PluginNoteName<'a, C> {
     view: View<'a, clap_plugin_note_name>,
@@ -52,19 +114,24 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
         })
     }
 
-    /// The note names in index order (`[main-thread]`), as owned copies.
+    /// Returns an iterator over the note names in index order, as owned copies (`[main-thread]`).
     ///
-    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
-    /// fused and clones.
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`),
+    /// is fused and clones.
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin has no `get`
-    /// or answers false for an index below its count, a port, key or channel is neither `-1` nor in range, or
-    /// the name is not UTF-8.
+    /// An item is an [`ErrorKind::Malformed`](crate::ErrorKind::Malformed) error when the plugin
+    /// has no `get` or answers false for an index below its count, a port, key or channel is
+    /// neither `-1` nor in range, or the name is not UTF-8.
     ///
-    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
-    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants
+    /// every readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the
+    /// first with `?`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginNoteName`] for an example.
     #[must_use]
     pub fn note_names(&self) -> NoteNames<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {
@@ -105,7 +172,9 @@ impl<'a, C: Main> PluginNoteName<'a, C> {
     }
 }
 
-/// The note names of a [`PluginNoteName`] view: see [`PluginNoteName::note_names`].
+/// An iterator over a plugin's note names.
+///
+/// This struct is created by [`PluginNoteName::note_names`].
 pub struct NoteNames<'v, 'a, C>(Walk<'v, PluginNoteName<'a, C>>);
 
 impl<C> Clone for NoteNames<'_, '_, C> {

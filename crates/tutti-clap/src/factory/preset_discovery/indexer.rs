@@ -89,11 +89,12 @@ pub struct Soundpack {
 
 /// What a provider declared during [`init`](crate::Provider::init), in the order it declared it.
 ///
-/// The binding collects what it can represent. `declare_filetype`, `declare_location` and `declare_soundpack`
-/// answer false, and collect nothing, for a string that is not UTF-8 (a path off unix), a mandatory string
-/// that is null (a filetype's, location's or soundpack's name, a soundpack's id), a location of a kind CLAP
-/// does not define, a `FILE` location with no path, and a `PLUGIN` location with a path (preset-discovery.h:
-/// "For PLUGIN kind, the location must be null"). A declaration made outside `init` answers false too.
+/// The binding collects what it can represent. `declare_filetype`, `declare_location` and
+/// `declare_soundpack` answer false, and collect nothing, for a string that is not UTF-8 (a path
+/// off unix), a mandatory string that is null (a filetype's, location's or soundpack's name, a
+/// soundpack's id), a location of a kind CLAP does not define, a `FILE` location with no path, and
+/// a `PLUGIN` location with a path (preset-discovery.h: "For PLUGIN kind, the location must be
+/// null"). A declaration made outside `init` answers false too.
 ///
 /// # Examples
 ///
@@ -114,17 +115,24 @@ pub struct Declarations {
     pub soundpacks: Vec<Soundpack>,
 }
 
-/// What the app tells a provider about itself (`clap_preset_discovery_indexer`'s name, vendor, url and
-/// version); the C struct the binding builds carries `clap_version = Version::CURRENT`.
+/// The app's name and version, which a preset provider is told (`clap_preset_discovery_indexer`).
+///
+/// The *indexer* is whatever reads the presets, usually the host.
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_clap::IndexerInfo;
 ///
-/// let info = IndexerInfo::new("my host").with_version("1.0");
-/// assert_eq!(info.name, "my host");
+/// let info = IndexerInfo::new("my-host")
+///     .with_vendor("Example")
+///     .with_url("https://example.com")
+///     .with_version("1.0");
+/// assert_eq!(info.name, "my-host");
+/// assert_eq!(info.version.as_deref(), Some("1.0"));
 /// ```
+///
+/// The C struct the binding builds carries `clap_version = Version::CURRENT`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -141,6 +149,10 @@ pub struct IndexerInfo {
 
 impl IndexerInfo {
     /// An indexer called `name`, with no vendor, url or version.
+    ///
+    /// # Examples
+    ///
+    /// See [`IndexerInfo`] for an example.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
@@ -152,6 +164,10 @@ impl IndexerInfo {
     }
 
     /// The info with the indexer's `vendor`.
+    ///
+    /// # Examples
+    ///
+    /// See [`IndexerInfo`] for an example.
     #[must_use]
     pub fn with_vendor(mut self, vendor: impl Into<String>) -> Self {
         self.vendor = Some(vendor.into());
@@ -159,6 +175,10 @@ impl IndexerInfo {
     }
 
     /// The info with the indexer's `url`.
+    ///
+    /// # Examples
+    ///
+    /// See [`IndexerInfo`] for an example.
     #[must_use]
     pub fn with_url(mut self, url: impl Into<String>) -> Self {
         self.url = Some(url.into());
@@ -166,6 +186,10 @@ impl IndexerInfo {
     }
 
     /// The info with the indexer's `version`.
+    ///
+    /// # Examples
+    ///
+    /// See [`IndexerInfo`] for an example.
     #[must_use]
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.version = Some(version.into());
@@ -173,8 +197,8 @@ impl IndexerInfo {
     }
 }
 
-/// The C indexer a provider keeps and what it declares into. Heap-allocated and never moved: the provider holds
-/// the address of `indexer`, and `indexer_data` is the address of the whole.
+/// The C indexer a provider keeps and what it declares into. Heap-allocated and never moved: the
+/// provider holds the address of `indexer`, and `indexer_data` is the address of the whole.
 pub(crate) struct Core {
     indexer: clap_preset_discovery_indexer,
     // Where `indexer`'s string pointers point; the heap buffers do not move with the `CString`s.
@@ -280,7 +304,8 @@ impl Drop for CoreBox {
 }
 
 impl Core {
-    /// Runs a callback body under the panic guard: a panic answers false, and so does every call after it.
+    /// Runs a callback body under the panic guard: a panic answers false, and so does every call
+    /// after it.
     fn guarded<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
         match self.fuse.run(body) {
             Fused::Ran(r) => r,

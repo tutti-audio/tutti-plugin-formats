@@ -17,18 +17,18 @@ use crate::universal_plugin_id::UniversalPluginId;
 
 /// The caller's side of `clap_preset_discovery_metadata_receiver`: one method per CLAP function.
 ///
-/// A provider calls [`begin_preset`](Self::begin_preset) for every preset of a file, and the other methods
-/// (`add_plugin_id` to `add_extra_info`) after it, for that preset. [`on_error`](Self::on_error) may come at
-/// any time. The binding passes on what the provider sent in the order it sent it, with these rules from
-/// preset-discovery.h:
+/// A provider calls [`begin_preset`](Self::begin_preset) for every preset of a file, and the other
+/// methods (`add_plugin_id` to `add_extra_info`) after it, for that preset.
+/// [`on_error`](Self::on_error) may come at any time. The binding passes on what the provider sent
+/// in the order it sent it, with these rules from preset-discovery.h:
 ///
-/// - `begin_preset` returning `false` means "the provider must stop calling back into the receiver": the
-///   binding passes on nothing more of this call, whatever the provider does (a later `begin_preset` is
-///   answered `false` without reaching the receiver).
-/// - A call that is not `on_error` and comes before the first `begin_preset` is dropped, as is a call from
-///   another thread.
-/// - A string that is not UTF-8 (or a mandatory one that is null) is never repaired: the call that carried
-///   it is dropped, a `begin_preset` that carried it answers `false`, and
+/// - `begin_preset` returning `false` means "the provider must stop calling back into the
+///   receiver": the binding passes on nothing more of this call, whatever the provider does (a
+///   later `begin_preset` is answered `false` without reaching the receiver).
+/// - A call that is not `on_error` and comes before the first `begin_preset` is dropped, as is a
+///   call from another thread.
+/// - A string that is not UTF-8 (or a mandatory one that is null) is never repaired: the call that
+///   carried it is dropped, a `begin_preset` that carried it answers `false`, and
 ///   [`Provider::metadata`](crate::Provider::metadata) ends with an error.
 ///
 /// Every method but `on_error` and `begin_preset` does nothing by default.
@@ -50,11 +50,13 @@ use crate::universal_plugin_id::UniversalPluginId;
 /// }
 /// ```
 pub trait MetadataReceiver {
-    /// The provider could not read the file. `os_error` is the operating system's error, `0` when none applies.
+    /// The provider could not read the file. `os_error` is the operating system's error, `0` when
+    /// none applies.
     fn on_error(&mut self, os_error: i32, message: &str);
 
-    /// A preset of the file starts. `name` and `load_key` are optional, and mandatory when the file is a
-    /// preset container; `load_key` is what the plugin's preset-load extension takes to load the preset.
+    /// A preset of the file starts. `name` and `load_key` are optional, and mandatory when the file
+    /// is a preset container; `load_key` is what the plugin's preset-load extension takes to load
+    /// the preset.
     ///
     /// Returns `false` to stop the provider (see the trait's rules).
     fn begin_preset(&mut self, name: Option<&str>, load_key: Option<&str>) -> bool;
@@ -84,14 +86,14 @@ pub trait MetadataReceiver {
         let _ = description;
     }
 
-    /// When the preset was created and last modified, [`Timestamp::UNKNOWN`] when not known. When it is
-    /// never called the indexer may look at the file's times.
+    /// When the preset was created and last modified, [`Timestamp::UNKNOWN`] when not known. When
+    /// it is never called the indexer may look at the file's times.
     fn set_timestamps(&mut self, creation: Timestamp, modification: Timestamp) {
         let _ = (creation, modification);
     }
 
-    /// A feature of the preset: an arbitrary string (the strings of [`plugin_features`](#plugin-features)
-    /// are meant to be understood).
+    /// A feature of the preset: an arbitrary string (the strings of
+    /// [`plugin_feature`](crate::plugin_feature) are meant to be understood).
     fn add_feature(&mut self, feature: &str) {
         let _ = feature;
     }
@@ -102,8 +104,8 @@ pub trait MetadataReceiver {
     }
 }
 
-/// What one `get_metadata` call keeps: the receiver, and what went wrong on the way. The C receiver's
-/// `receiver_data` is its address, valid for the call only.
+/// What one `get_metadata` call keeps: the receiver, and what went wrong on the way. The C
+/// receiver's `receiver_data` is its address, valid for the call only.
 pub(crate) struct Call<'a> {
     receiver: RefCell<&'a mut (dyn MetadataReceiver + 'a)>,
     fuse: Fuse,
@@ -167,8 +169,9 @@ impl<'a> Call<'a> {
         thread::current().id() != self.thread
     }
 
-    /// Runs `body` on the receiver under the panic guard, unless the call is stopped, from another thread,
-    /// or (for `in_preset`) before the first preset. A panic stops the call and is kept for its error.
+    /// Runs `body` on the receiver under the panic guard, unless the call is stopped, from another
+    /// thread, or (for `in_preset`) before the first preset. A panic stops the call and is kept for
+    /// its error.
     fn run<R>(
         &self,
         refusal: R,
@@ -194,7 +197,8 @@ impl<'a> Call<'a> {
         }
     }
 
-    /// A string argument that may be null: `None` when it is not UTF-8 (kept for the error), else the text.
+    /// A string argument that may be null: `None` when it is not UTF-8 (kept for the error), else
+    /// the text.
     ///
     /// # Safety
     ///

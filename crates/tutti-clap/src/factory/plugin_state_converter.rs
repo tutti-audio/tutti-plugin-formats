@@ -42,10 +42,84 @@ pub struct StateConverterDescriptor {
     pub description: Option<String>,
 }
 
-/// A library's state converter factory, borrowed from its [`Entry`].
+/// Converts another plugin's saved state, so that an old project opens with the plugin replacing
+/// it.
 ///
-/// It is `Send + Sync`: plugin-state-converter.h makes its methods `[thread-safe]`. The [`StateConverter`]
-/// it makes is `!Send`, and so is the [`ConverterDescriptors`] iterator.
+/// A *converter* reads the state of one plugin and writes that of another. Get the factory with
+/// [`Entry::plugin_state_converter_factory`](crate::Entry::plugin_state_converter_factory). This is
+/// `clap_plugin_state_converter_factory`, a draft.
+///
+/// # Examples
+///
+/// Finding a converter and using it:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_clap_test_plugin::library_path();
+/// # // The test plugin offers its draft extensions only when told to.
+/// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+/// # let test = unsafe { libloading::Library::new(&path) }?;
+/// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+/// # offer(0x7FFF);
+/// # let entry = Entry::open(&path)?;
+/// let factory = entry.plugin_state_converter_factory().ok_or("no converters")?;
+/// let descriptor = factory.descriptors().next().ok_or("none listed")??;
+/// assert_eq!((descriptor.name.as_str(), descriptor.vendor.as_deref()), ("Converter", Some("Acme")));
+///
+/// let converter = factory.create(&descriptor.id)?;
+/// let mut converted = Vec::new();
+/// converter.convert_state(&b"abc"[..], &mut converted)?;
+/// assert_eq!(converted, b"cba"); // this test converter reverses the bytes
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Upgrading a saved state:
+///
+/// ```no_run
+/// use tutti_clap::Entry;
+///
+/// // Convert a saved state of the plugin `old_id` into the state of the plugin that replaced it.
+/// fn upgrade(entry: &Entry, old_id: &str, saved: &[u8]) -> Result<Option<Vec<u8>>, tutti_clap::Error> {
+///     let Some(factory) = entry.plugin_state_converter_factory() else { return Ok(None) };
+///     for descriptor in factory.descriptors() {
+///         let descriptor = descriptor?;
+///         if descriptor.src_plugin_id.id == old_id {
+///             let converter = factory.create(&descriptor.id)?;
+///             let mut converted = Vec::new();
+///             converter.convert_state(saved, &mut converted)?;
+///             return Ok(Some(converted));
+///         }
+///     }
+///     Ok(None)
+/// }
+/// # let _ = upgrade;
+/// ```
+///
+/// # Using it
+///
+/// A vendor that replaces a plugin (a rewrite, a rename, a move from another format) can ship a
+/// converter, so a project that uses the old plugin opens with the new one and keeps its settings.
+///
+/// 1. List the converters with [`descriptors`](Self::descriptors). Pick the one whose
+///    [`src_plugin_id`](StateConverterDescriptor::src_plugin_id) is the plugin the project saved;
+///    [`dst_plugin_id`](StateConverterDescriptor::dst_plugin_id) is the one it writes.
+/// 2. [`create`](Self::create) it by the descriptor's id.
+/// 3. [`convert_state`](StateConverter::convert_state) gives the state of the destination plugin,
+///    for its [`PluginState::load`](crate::PluginState::load). Map automation with
+///    [`convert_normalized_value`](StateConverter::convert_normalized_value) or
+///    [`convert_plain_value`](StateConverter::convert_plain_value).
+///
+/// The host has no flag or event for this factory. A [`StateConverter`] is dropped on the thread
+/// that made it, and keeps the library loaded until then. A conversion takes `&self`, is
+/// `[thread-safe]`, and **blocks** for as long as the converter and the stream's `read` and `write`
+/// take.
+///
+/// # Threads
+///
+/// It is `Send + Sync`: plugin-state-converter.h makes its methods `[thread-safe]`. The
+/// [`StateConverter`] it makes is `!Send`, and so is the [`ConverterDescriptors`] iterator.
 #[derive(Debug)]
 pub struct PluginStateConverterFactory<'a> {
     raw: NonNull<clap_plugin_state_converter_factory>,
@@ -59,8 +133,9 @@ unsafe impl Send for PluginStateConverterFactory<'_> {}
 unsafe impl Sync for PluginStateConverterFactory<'_> {}
 
 impl Entry {
-    /// The library's state converter factory (`clap.plugin-state-converter-factory/1`), `None` when it has
-    /// none. `get_factory` is `[thread-safe]`; the module page has the how-to.
+    /// The library's state converter factory (`clap.plugin-state-converter-factory/1`), `None` when
+    /// it has none. `get_factory` is `[thread-safe]`; [`PluginStateConverterFactory`] shows its
+    /// use.
     #[must_use]
     #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn plugin_state_converter_factory(&self) -> Option<PluginStateConverterFactory<'_>> {
@@ -96,10 +171,11 @@ impl<'a> PluginStateConverterFactory<'a> {
         unsafe { self.raw.as_ref() }
     }
 
-    /// The converters' descriptors, in index order (`[thread-safe]`): the count is read now, and each item
-    /// asks the factory for one index. An index the factory counted and then refuses, or a descriptor that
-    /// breaks a rule (no id or name, a text that is not UTF-8), is an [`ErrorKind::Malformed`] `Err`, as a
-    /// refused entry of `fs::read_dir` is. A factory with no `count` has no descriptors.
+    /// The converters' descriptors, in index order (`[thread-safe]`): the count is read now, and
+    /// each item asks the factory for one index. An index the factory counted and then refuses, or
+    /// a descriptor that breaks a rule (no id or name, a text that is not UTF-8), is an
+    /// [`ErrorKind::Malformed`] `Err`, as a refused entry of `fs::read_dir` is. A factory with no
+    /// `count` has no descriptors.
     pub fn descriptors(&self) -> ConverterDescriptors<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -118,8 +194,32 @@ impl<'a> PluginStateConverterFactory<'a> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when the id holds a NUL; [`ErrorKind::Refused`] when the factory has no
-    /// converter of that id (it returns null); [`ErrorKind::Malformed`] when the factory has no `create`.
+    /// [`ErrorKind::InvalidInput`] when the id holds a NUL; [`ErrorKind::Refused`] when the factory
+    /// has no converter of that id (it returns null); [`ErrorKind::Malformed`] when the factory has
+    /// no `create`.
+    ///
+    /// # Examples
+    ///
+    /// An id the factory does not have is refused:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// use tutti_clap::ErrorKind;
+    ///
+    /// let factory = entry.plugin_state_converter_factory().ok_or("no converters")?;
+    /// let unknown = factory.create("missing");
+    /// assert_eq!(unknown.unwrap_err().kind(), ErrorKind::Refused);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn create(&self, converter_id: &str) -> Result<StateConverter, Error> {
         let id = CString::new(converter_id).map_err(|e| {
             Error::with_source(
@@ -233,10 +333,12 @@ impl Iterator for ConverterDescriptors<'_> {
 impl ExactSizeIterator for ConverterDescriptors<'_> {}
 impl FusedIterator for ConverterDescriptors<'_> {}
 
-/// A state converter (`clap_plugin_state_converter`): destroyed when dropped. It holds the library loaded.
+/// A state converter (`clap_plugin_state_converter`): destroyed when dropped. It holds the library
+/// loaded.
 ///
-/// Its conversions are `[thread-safe]`, so they take `&self`. It is `!Send`: plugin-state-converter.h does not
-/// say `destroy` may run on any thread, so the converter is dropped on the thread that made it.
+/// Its conversions are `[thread-safe]`, so they take `&self`. It is `!Send`:
+/// plugin-state-converter.h does not say `destroy` may run on any thread, so the converter is
+/// dropped on the thread that made it.
 ///
 /// ```compile_fail,E0277
 /// fn is_send<T: Send>() {}
@@ -261,16 +363,20 @@ impl StateConverter {
 
     /// Reads a state from `src` and writes its conversion to `dst` (`[thread-safe]`).
     ///
-    /// This **blocks** the calling thread for the length of the converter's call, which includes every
-    /// `read` and `write` it makes. After a failure `src` may be partly read and `dst` may hold part of a state;
-    /// discard it.
+    /// This **blocks** the calling thread for the length of the converter's call, which includes
+    /// every `read` and `write` it makes. After a failure `src` may be partly read and `dst` may
+    /// hold part of a state; discard it.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`], whose [reason](Error::reason) carries the converter's error text when it gave
-    /// one; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] when `src` or `dst` failed or panicked (the first
-    /// failure; the converter's answer does not matter then); [`ErrorKind::Malformed`] when the converter has
-    /// no `convert_state`.
+    /// [`ErrorKind::Refused`], whose [reason](Error::reason) carries the converter's error text
+    /// when it gave one; [`ErrorKind::Io`] or [`ErrorKind::Panicked`] when `src` or `dst` failed or
+    /// panicked (the first failure; the converter's answer does not matter then);
+    /// [`ErrorKind::Malformed`] when the converter has no `convert_state`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginStateConverterFactory`] for an example.
     pub fn convert_state(&self, mut src: impl Read, mut dst: impl Write) -> Result<(), Error> {
         self.convert_stream(&mut src, &mut dst)
     }
@@ -320,9 +426,34 @@ impl StateConverter {
         Err(Error::new(ErrorKind::Refused, CALL, what))
     }
 
-    /// The parameter and normalized value in the destination plugin for a source parameter's normalized
-    /// value (`[thread-safe]`); `None` when the converter has no answer, has no such function, or answers
-    /// a value that is not a number.
+    /// The parameter and normalized value in the destination plugin for a source parameter's
+    /// normalized value (`[thread-safe]`); `None` when the converter has no answer, has no such
+    /// function, or answers a value that is not a number.
+    ///
+    /// # Examples
+    ///
+    /// Carrying automation over to the new plugin's parameter:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// use tutti_clap::tutti_param::ParamId;
+    ///
+    /// let converters = entry.plugin_state_converter_factory().ok_or("no converters")?;
+    /// let converter = converters.create("conv")?;
+    /// let moved = converter.convert_normalized_value(ParamId::new(1), 0.5);
+    /// assert_eq!(moved, Some((ParamId::new(2), 0.25)));
+    /// assert_eq!(converter.convert_normalized_value(ParamId::new(9), 0.5), None);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn convert_normalized_value(
         &self,
         src_param_id: ParamId,
@@ -333,6 +464,29 @@ impl StateConverter {
     }
 
     /// As [`convert_normalized_value`](Self::convert_normalized_value), for a plain value.
+    ///
+    /// # Examples
+    ///
+    /// A converter without this function has no answer:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// use tutti_clap::tutti_param::ParamId;
+    ///
+    /// let converters = entry.plugin_state_converter_factory().ok_or("no converters")?;
+    /// let converter = converters.create("conv")?;
+    /// assert_eq!(converter.convert_plain_value(ParamId::new(1), 0.5), None);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn convert_plain_value(&self, src_param_id: ParamId, value: f64) -> Option<(ParamId, f64)> {
         let call = self.vtable().convert_plain_value?;
         self.convert_value(call, src_param_id, value)

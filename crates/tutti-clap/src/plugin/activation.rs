@@ -40,7 +40,7 @@ pub(crate) struct Activation {
     pub(crate) f64: bool,
     pub(crate) span: Span,
     pub(crate) state: Mutex<ActivationState>,
-    /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
-    /// `AudioThread` that holds it ends.
+    /// A plugin dropped on its own thread while that thread holds the role through
+    /// `enter_on_main_thread`, until the `AudioThread` that holds it ends.
     pub(super) parked: MainThreadCell<Box<Inner>>,
 }

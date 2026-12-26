@@ -7,11 +7,14 @@ use clap_sys::universal_plugin_id::clap_universal_plugin_id;
 #[cfg(feature = "unstable-drafts")]
 use crate::error::{Error, ErrorKind};
 
-/// A plugin ABI and identifier pair, owned: a closed record, a pair is all the id is.
+/// A plugin's format and its id in that format, such as a CLAP plugin id.
 ///
-/// `abi` is lowercase (`"clap"`, `"vst3"`, `"vst2"`, `"au"`). `id` follows the ABI: a CLAP plugin id, an AU
-/// `"type:subt:manu"`, a VST2 id as a signed 32-bit integer, a VST3 UID as a standard UUID. The binding
-/// carries both as the plugin wrote them.
+/// The format is the *ABI* (the binary interface a plugin is built against). The pair is all the id
+/// is, so the record is not `#[non_exhaustive]`.
+///
+/// `abi` is lowercase (`"clap"`, `"vst3"`, `"vst2"`, `"au"`). `id` follows the ABI: a CLAP plugin
+/// id, an AU `"type:subt:manu"`, a VST2 id as a signed 32-bit integer, a VST3 UID as a standard
+/// UUID. The binding carries both as the plugin wrote them.
 ///
 /// # Examples
 ///
@@ -21,6 +24,11 @@ use crate::error::{Error, ErrorKind};
 /// let id = UniversalPluginId::new("clap", "com.u-he.diva");
 /// assert_eq!(id.abi, "clap");
 /// ```
+///
+/// Preset discovery uses it for the plugins a preset works with
+/// ([`add_plugin_id`](crate::MetadataReceiver::add_plugin_id)): a library may describe a preset
+/// that loads in its VST3 build as well as in its CLAP build. Both strings are passed on as the
+/// plugin wrote them, and the id is not checked against its ABI's format.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct UniversalPluginId {

@@ -99,8 +99,8 @@ impl TryFrom<u32> for AmbisonicNormalization {
     }
 }
 
-/// An ambisonic port's format (`clap_ambisonic_config`): its channel ordering and scaling. The order is the
-/// port's channel count, `(order + 1)²`.
+/// An ambisonic port's format (`clap_ambisonic_config`): its channel ordering and scaling. The
+/// order is the port's channel count, `(order + 1)²`.
 ///
 /// # Examples
 ///
@@ -126,6 +126,10 @@ pub struct AmbisonicConfig {
 
 impl AmbisonicConfig {
     /// The format with `ordering` and `normalization`.
+    ///
+    /// # Examples
+    ///
+    /// See [`AmbisonicConfig`] for an example.
     #[must_use]
     pub const fn new(ordering: AmbisonicOrdering, normalization: AmbisonicNormalization) -> Self {
         Self {
@@ -136,8 +140,12 @@ impl AmbisonicConfig {
 }
 
 impl AmbisonicConfig {
-    /// The [`AmbisonicFormat`] of this configuration at `order`; `None` for a FuMa ordering above third
-    /// order, where Furse-Malham is not defined.
+    /// The [`AmbisonicFormat`] of this configuration at `order`; `None` for a FuMa ordering above
+    /// third order, where Furse-Malham is not defined.
+    ///
+    /// # Examples
+    ///
+    /// See [`AmbisonicConfig`] for an example.
     #[must_use]
     pub fn format(self, order: AmbisonicOrder) -> Option<AmbisonicFormat> {
         use tutti_buffers::{AmbisonicNormalization as N, AmbisonicOrdering as O};
@@ -170,8 +178,8 @@ impl AmbisonicConfig {
     }
 }
 
-/// The configuration that says a format's ordering and scaling, or the format back when CLAP has none for it
-/// (Furse-Malham scaling).
+/// The configuration that says a format's ordering and scaling, or the format back when CLAP has
+/// none for it (Furse-Malham scaling).
 impl TryFrom<AmbisonicFormat> for AmbisonicConfig {
     type Error = AmbisonicFormat;
 
@@ -193,10 +201,77 @@ impl TryFrom<AmbisonicFormat> for AmbisonicConfig {
     }
 }
 
-/// The ambisonic format of a plugin's ports (`clap_plugin_ambisonic`).
+/// How a plugin's ambisonic ports order and scale their channels, so that audio is decoded right.
 ///
-/// Taken with [`Plugin::ambisonic`](crate::Plugin::ambisonic). Both methods are `[main-thread]` and
-/// exist for an inactive and an active plugin. See the module. The same ABI answers to the stable id and to its `_COMPAT` id.
+/// *Ambisonics* stores a sound field rather than speaker feeds, and two conventions for the
+/// channels do not mix. Ask for this with [`Plugin::ambisonic`](crate::Plugin::ambisonic), which
+/// answers `None` when the plugin has no ambisonic ports. This is `clap_plugin_ambisonic`; the same
+/// ABI answers to the stable id and to its `_COMPAT` id. Both methods are `[main-thread]` and exist
+/// for an inactive and an active plugin.
+///
+/// # Examples
+///
+/// Checking for the common AmbiX convention and reading a port's format:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{AmbisonicConfig, AmbisonicNormalization, AmbisonicOrdering, Direction};
+///
+/// let ambisonic = plugin.ambisonic().ok_or("not ambisonic")?;
+/// let ambix = AmbisonicConfig::new(AmbisonicOrdering::Acn, AmbisonicNormalization::Sn3d);
+/// assert!(ambisonic.is_config_supported(&ambix)?);
+/// assert_eq!(ambisonic.config(Direction::Output, 0), Some(ambix));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A port of type [`PortType::Ambisonic`](crate::PortType::Ambisonic) has `(order + 1)²` channels,
+/// and this says how they are arranged: an [`AmbisonicOrdering`] (FuMa or ACN) and an
+/// [`AmbisonicNormalization`] (MaxN, SN3D, N3D, SN2D, N2D). The order is not in an
+/// [`AmbisonicConfig`]. It follows from the port's channel count, and [`AmbisonicConfig::format`]
+/// joins the two into a [`tutti_buffers::AmbisonicFormat`].
+///
+/// The format of one port, once the order is known:
+///
+/// ```no_run
+/// use tutti_buffers::{AmbisonicFormat, AmbisonicOrder};
+/// use tutti_clap::Direction;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// /// The format of the first input port, whose order the caller worked out from its channel count.
+/// fn input_format(plugin: &mut Plugin<Inactive>, order: AmbisonicOrder) -> Option<AmbisonicFormat> {
+///     plugin.ambisonic()?.config(Direction::Input, 0)?.format(order)
+/// }
+/// # let _ = input_format;
+/// ```
+///
+/// # Using it
+///
+/// 1. [`Plugin::audio_ports`](crate::Plugin::audio_ports) finds the ambisonic ports and their
+///    channel counts.
+/// 2. [`config`](Self::config) reads the format of one port, and
+///    [`is_config_supported`](Self::is_config_supported) asks whether the plugin takes a format.
+/// 3. To make a port take a format, send an [`AmbisonicConfig`] in a
+///    [`PortDetails::Ambisonic`](crate::PortDetails::Ambisonic) through
+///    [`Plugin::configurable_audio_ports`](crate::Plugin::configurable_audio_ports).
+///
+/// # What the host must do
+///
+/// A plugin tells the host its format changed with `clap_host_ambisonic::changed`, while it is
+/// deactivated. The app offers it with [`Host::with_extensions`](crate::Host::with_extensions) and
+/// [`HostExtensions::AMBISONIC`](crate::HostExtensions::AMBISONIC). The duty is to read the formats
+/// again when [`Notices::changed`](crate::Notices::changed) holds
+/// [`Changed::AMBISONIC`](crate::Changed::AMBISONIC).
+///
+/// # Specification
+///
+/// `ambisonic.h`.
 #[derive(Debug)]
 pub struct PluginAmbisonic<'a, C> {
     view: View<'a, clap_plugin_ambisonic>,
@@ -211,12 +286,16 @@ impl<C: Main> PluginAmbisonic<'_, C> {
         })
     }
 
-    /// Whether the plugin supports `config` (`[main-thread]`); it says nothing of the order, which is the
-    /// port's channel count.
+    /// Whether the plugin supports `config` (`[main-thread]`); it says nothing of the order, which
+    /// is the port's channel count.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`] when the plugin has no `is_config_supported`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginAmbisonic`] for an example.
     pub fn is_config_supported(&self, config: &AmbisonicConfig) -> Result<bool, Error> {
         let supported = self.view.ext().is_config_supported.ok_or_else(|| {
             Error::new(
@@ -230,8 +309,12 @@ impl<C: Main> PluginAmbisonic<'_, C> {
         Ok(unsafe { supported(self.view.plugin(), &raw const raw) })
     }
 
-    /// The format of a port (`[main-thread]`); `None` when the plugin has none for it, or its answer holds
-    /// an ordering or normalization CLAP does not define.
+    /// The format of a port (`[main-thread]`); `None` when the plugin has none for it, or its
+    /// answer holds an ordering or normalization CLAP does not define.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginAmbisonic`] for an example.
     #[must_use]
     pub fn config(&self, direction: Direction, port_index: u32) -> Option<AmbisonicConfig> {
         let get = self.view.ext().get_config?;

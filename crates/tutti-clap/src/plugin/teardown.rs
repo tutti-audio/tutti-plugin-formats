@@ -20,9 +20,9 @@ impl Inner {
         }
     }
 
-    /// Deactivates the active plugin: takes the role (`held` when the caller already has it; else waiting for a
-    /// block in flight when `wait`), ends the
-    /// activation, stops processing if it is on, and calls `deactivate` with the role released.
+    /// Deactivates the active plugin. It uses the role guard passed in, or else takes the role (waiting
+    /// for a block in flight when `wait`), ends the activation, stops processing if it is on, and calls
+    /// `deactivate` with the role released.
     fn deactivate(
         &mut self,
         wait: bool,
@@ -131,10 +131,11 @@ impl Inner {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PluginClosed {
-    /// The `clap.log` messages the app had not taken, oldest first: those the plugin logged while it was
-    /// deactivated and destroyed are among them.
+    /// The `clap.log` messages the app had not taken, oldest first: those the plugin logged while
+    /// it was deactivated and destroyed are among them.
     pub logs: Vec<PluginLog>,
-    /// The plugin's [`Counts::plugin_logs_lost`](crate::Counts::plugin_logs_lost), with what was lost while it was destroyed.
+    /// The plugin's [`Counts::plugin_logs_lost`](crate::Counts::plugin_logs_lost), with what was
+    /// lost while it was destroyed.
     pub plugin_logs_lost: Losses,
 }
 
@@ -148,18 +149,24 @@ impl<S: State> Drop for Plugin<S> {
 }
 
 impl<S: State> Plugin<S> {
-    /// Deactivates if needed and destroys the plugin without waiting.
+    /// Deactivates the plugin if needed and destroys it, without waiting.
+    ///
+    /// Use it instead of dropping the plugin when the audio thread may still be running, or to read
+    /// the last log messages.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] giving the plugin back ([`ErrorKind::Busy`]) while another thread holds its
-    /// [`AudioThread`](crate::AudioThread), or this one forgot it, or a background job is in flight: retry later.
+    /// Returns the plugin in a [`Failed`] ([`ErrorKind::Busy`]) if another thread is inside its
+    /// [`AudioThread`](crate::AudioThread), this thread forgot one, or a background job is in
+    /// flight. Retry later.
     ///
-    /// `Failed` is `!Send`. It converts into [`Error`] (`?` does it), dropping the plugin here, where it waits
-    /// as `Drop` does; [`into_inner`](Failed::into_inner) keeps the plugin to retry and
+    /// `Failed` is `!Send`. It converts into [`Error`] (`?` does it), dropping the plugin here,
+    /// which waits as `Drop` does. [`into_inner`](Failed::into_inner) keeps the plugin to retry and
     /// [`into_parts`](Failed::into_parts) keeps both.
     ///
     /// # Examples
+    ///
+    /// Retry while a block is in flight:
     ///
     /// ```
     /// use tutti_clap::{Plugin, State};
@@ -171,6 +178,7 @@ impl<S: State> Plugin<S> {
     ///         std::thread::yield_now();
     ///     }
     /// }
+    ///
     /// # let _ = shut::<tutti_clap::Inactive>;
     /// ```
     pub fn close(self) -> Result<PluginClosed, Failed<S>> {
@@ -196,32 +204,56 @@ impl<S: State> Plugin<S> {
 }
 
 impl Plugin<Inactive> {
-    /// Keeps `value` until the plugin is destroyed: the app's own value, one per plugin, which the binding
-    /// never looks inside.
+    /// Keeps a value of yours until the plugin is destroyed.
     ///
-    /// The value is dropped after the plugin's `destroy` and before the host block and the library
-    /// keep, on the plugin's thread, as part of the teardown of [`close`](Plugin::close), of a drop, of a
-    /// refused activation's dropped plugin and of the deferred teardown of a plugin swapped out under
-    /// [`enter_on_main_thread`](Plugin::enter_on_main_thread). It is dropped exactly once.
+    /// Use it for something that must live as long as the plugin does, such as a resource you
+    /// handed it through [`raw_plugin`](Plugin::raw_plugin). The binding never looks inside. A
+    /// plugin keeps one such value.
     ///
-    /// The value must be given before the plugin is used. A plugin is used by any call that reaches it beyond
-    /// its descriptor and extensions lookup: [`activate`](Self::activate) (and `activate_in_background` with
-    /// the `unstable-drafts` feature), a state or state-context `load`, a preset load's `from_location`, a
-    /// gui's `create`, a `flush` of the params or of the draft flush-events extension, and the accessors of
-    /// the audio-ports family ([`audio_ports`](Plugin::audio_ports),
-    /// [`audio_ports_config`](Plugin::audio_ports_config),
-    /// [`audio_ports_config_info`](Plugin::audio_ports_config_info),
-    /// [`audio_ports_activation`](Plugin::audio_ports_activation) and
-    /// [`configurable_audio_ports`](Plugin::configurable_audio_ports)) when the plugin has the extension.
-    /// `latency` and `process` need an activated plugin, so it has been used by their types. The plugin is
-    /// used once the call reaches it, not when it succeeds, and stays used: a plugin returned by `deactivate`
-    /// or by a refused activation has been used. A call refused before it reaches the plugin (a frame count
-    /// out of range, a missing extension) does not count.
+    /// The value is dropped exactly once, on the plugin's thread, after the plugin's `destroy` and
+    /// before the host and the library are released. That holds for [`close`](Plugin::close), for a
+    /// drop, for a refused activation's dropped plugin and for a plugin swapped out under
+    /// [`enter_on_main_thread`](Plugin::enter_on_main_thread).
+    ///
+    /// Give it before the plugin is used.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when the plugin has been used, or when it holds a value already.
+    /// Returns [`ErrorKind::InvalidInput`] if the plugin has been used, or has a value already.
     /// `value` is dropped on this thread in both cases.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::{Inactive, Plugin};
+    ///
+    /// fn attach(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+    ///     // Dropped after the plugin's `destroy`. Call this before `activate`.
+    ///     plugin.keep_until_destroyed(Box::new(String::from("licence data")))
+    /// }
+    ///
+    /// # let _ = attach;
+    /// ```
+    ///
+    /// # What counts as use
+    ///
+    /// A plugin is used by any call that reaches it beyond its descriptor and extension lookup:
+    ///
+    /// - [`activate`](Self::activate) (and `activate_in_background` with the `unstable-drafts`
+    ///   feature);
+    /// - a state or state-context `load`, a preset load's `from_location`, a window's `create`;
+    /// - a `flush` of the params or of the draft flush-events extension;
+    /// - the accessors of the audio-ports family ([`audio_ports`](Plugin::audio_ports),
+    ///   [`audio_ports_config`](Plugin::audio_ports_config),
+    ///   [`audio_ports_config_info`](Plugin::audio_ports_config_info),
+    ///   [`audio_ports_activation`](Plugin::audio_ports_activation),
+    ///   [`configurable_audio_ports`](Plugin::configurable_audio_ports)), when the plugin has the
+    ///   extension.
+    ///
+    /// `latency` and `process` need an activated plugin, so their types already mean it has been
+    /// used. The plugin is used once a call reaches it, not when the call succeeds, and stays used:
+    /// one returned by `deactivate` or by a refused activation has been used. A call refused before
+    /// it reaches the plugin (a frame count out of range, a missing extension) does not count.
     pub fn keep_until_destroyed(&mut self, value: Box<dyn Any + Send>) -> Result<(), Error> {
         const SET: &str = "keep a value until destroyed";
         if self.inner.host_state.is_used() {
@@ -244,17 +276,22 @@ impl Plugin<Inactive> {
 }
 
 impl Plugin<Active> {
-    /// Deactivates the plugin (`[main-thread & active]`): takes the audio-thread role (waiting for a block
-    /// another thread is processing; offline it is this thread's), stops processing if it is on, and
-    /// deactivates. This activation's [`Processor`](crate::Processor) then answers [`ErrorKind::Gone`].
+    /// Ends the activation and returns the inactive plugin.
+    ///
+    /// This is CLAP's `deactivate` (`[main-thread & active]`). It takes the audio-thread role,
+    /// waiting for a block another thread is processing (offline it is this thread's), stops
+    /// processing if it is on, and deactivates. This activation's [`Processor`](crate::Processor)
+    /// then returns [`ErrorKind::Gone`].
     ///
     /// # Errors
     ///
-    /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself forgot (`mem::forget`) an [`AudioThread`](crate::AudioThread) of
-    /// this plugin, because the wait could never end.
+    /// Gives the plugin back with [`ErrorKind::Busy`] when this thread itself forgot
+    /// (`mem::forget`) an [`AudioThread`](crate::AudioThread) of this plugin, because the wait
+    /// could never end.
     ///
     /// `Failed<Active>` is `!Send`. It converts into [`Error`] (`?` does it), dropping the plugin;
-    /// [`into_inner`](Failed::into_inner) keeps the plugin and [`into_parts`](Failed::into_parts) keeps both.
+    /// [`into_inner`](Failed::into_inner) keeps the plugin and [`into_parts`](Failed::into_parts)
+    /// keeps both.
     ///
     /// # Examples
     ///
@@ -269,6 +306,7 @@ impl Plugin<Active> {
     ///         Err(busy) => busy.into_inner().deactivate().ok().expect("the role is free now"),
     ///     }
     /// }
+    ///
     /// # let _ = stop;
     /// ```
     pub fn deactivate(self) -> Result<Plugin<Inactive>, Failed<Active>> {

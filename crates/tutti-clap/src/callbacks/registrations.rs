@@ -21,7 +21,7 @@ pub(super) static TIMER_SUPPORT: clap_host_timer_support = clap_host_timer_suppo
 };
 
 /// Gives the plugin a timer id and keeps `(id, period)`; false when the id space is spent, the period is 0,
-/// the output is null, the call is not on the main thread or the app holds a [`Timers`](Timers)
+/// the output is null, the call is not on the main thread or the app holds a [`Timers`](crate::Timers)
 /// guard.
 ///
 /// A period of 0 is refused: CLAP lets the host raise a period it finds too short (timer-support.h), and

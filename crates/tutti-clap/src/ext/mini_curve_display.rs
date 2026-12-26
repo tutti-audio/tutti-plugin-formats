@@ -79,13 +79,13 @@ bitflags! {
     }
 }
 
-/// The ranges of a curve's axes (`clap_mini_curve_display_curve_hints`), which the host gives the plugin with
-/// [`Plugin::set_curve_hints`](crate::Plugin::set_curve_hints) for one [`CurveKind`]. The header's
-/// rules hold when the hints are given, not when the value is built: every value is finite, each minimum is
-/// at most its maximum, the x range of a [`GainResponse`](CurveKind::GainResponse) or
-/// [`PhaseResponse`](CurveKind::PhaseResponse) curve (in Hz) starts above 0, and the x range of a
-/// [`GainReduction`](CurveKind::GainReduction) or [`TimeSeries`](CurveKind::TimeSeries) curve (in seconds)
-/// starts at 0 and lasts more than 0.
+/// The ranges of a curve's axes (`clap_mini_curve_display_curve_hints`), which the host gives the
+/// plugin with [`Plugin::set_curve_hints`](crate::Plugin::set_curve_hints) for one [`CurveKind`].
+/// The header's rules hold when the hints are given, not when the value is built: every value is
+/// finite, each minimum is at most its maximum, the x range of a
+/// [`GainResponse`](CurveKind::GainResponse) or [`PhaseResponse`](CurveKind::PhaseResponse) curve
+/// (in Hz) starts above 0, and the x range of a [`GainReduction`](CurveKind::GainReduction) or
+/// [`TimeSeries`](CurveKind::TimeSeries) curve (in seconds) starts at 0 and lasts more than 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -104,6 +104,36 @@ impl CurveHints {
     /// The ranges `x_min..=x_max` and `y_min..=y_max`. Nothing is checked here:
     /// [`set_curve_hints`](crate::Plugin::set_curve_hints) refuses, with
     /// [`ErrorKind::InvalidInput`], a range that breaks the rules above.
+    ///
+    /// # Examples
+    ///
+    /// See [`Plugin::set_curve_hints`](crate::Plugin::set_curve_hints), which takes them:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::{CurveHints, CurveKind, ErrorKind};
+    ///
+    /// let gain = CurveHints::new(20.0, 20_000.0, -24.0, 24.0); // Hz across, dB up
+    /// plugin.set_curve_hints(CurveKind::GainResponse, Some(gain))?;
+    ///
+    /// let backwards = CurveHints::new(20_000.0, 20.0, -24.0, 24.0);
+    /// let refused = plugin.set_curve_hints(CurveKind::GainResponse, Some(backwards));
+    /// assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub const fn new(x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Self {
         Self {
@@ -115,8 +145,8 @@ impl CurveHints {
     }
 }
 
-/// One curve to render: the points are `u16`s the plugin fills (0 and `u16::MAX` are not painted; 1 is the
-/// bottom and `u16::MAX - 1` the top). `kind` is the plugin's answer.
+/// One curve to render: the points are `u16`s the plugin fills (0 and `u16::MAX` are not painted; 1
+/// is the bottom and `u16::MAX - 1` the top). `kind` is the plugin's answer.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct CurveData<'c> {
@@ -128,14 +158,112 @@ pub struct CurveData<'c> {
 
 impl<'c> CurveData<'c> {
     /// A curve of `kind` whose points the plugin fills into `values`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginMiniCurveDisplay`] for an example.
     #[must_use]
     pub fn new(kind: CurveKind, values: &'c mut [u16]) -> Self {
         Self { kind, values }
     }
 }
 
-/// The plugin's mini curve (`clap_plugin_mini_curve_display`); the module page has the how-to. Every call
-/// is `[main-thread]`, in an inactive or an active plugin.
+/// A small graph of what a plugin does, such as its EQ curve, to draw on the mixer without opening
+/// it.
+///
+/// The plugin computes the points and the app paints them. Ask for this with
+/// [`Plugin::mini_curve_display`](crate::Plugin::mini_curve_display), which answers `None` when the
+/// plugin draws no curve. This is `clap_plugin_mini_curve_display`, a draft. Every call is
+/// `[main-thread]`, in an inactive or an active plugin.
+///
+/// # Examples
+///
+/// Rendering the curves a plugin has:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_clap_test_plugin::library_path();
+/// # // The test plugin offers its draft extensions only when told to.
+/// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+/// # let test = unsafe { libloading::Library::new(&path) }?;
+/// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+/// # offer(0x7FFF);
+/// # let entry = Entry::open(&path)?;
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{CurveData, CurveKind};
+///
+/// let mut curve = plugin.mini_curve_display().ok_or("no curve")?;
+/// curve.set_observed(true); // the app is showing it
+/// let (mut first, mut second) = ([0u16; 64], [0u16; 64]);
+/// let mut out = [
+///     CurveData::new(CurveKind::Unspecified, &mut first),
+///     CurveData::new(CurveKind::Unspecified, &mut second),
+/// ];
+/// assert_eq!(curve.render(&mut out)?, 2);
+/// assert_eq!(out[0].kind, CurveKind::GainResponse);
+/// assert_eq!(out[1].values[0], 101);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Painting a gain response:
+///
+/// ```no_run
+/// use tutti_clap::{CurveData, CurveHints, CurveKind};
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// // Paint a gain response of 128 points over 20 Hz to 20 kHz and -24 to +24 dB.
+/// fn paint(plugin: &mut Plugin<Inactive>) -> Result<Vec<Vec<u16>>, tutti_clap::Error> {
+///     let hints = CurveHints::new(20.0, 20_000.0, -24.0, 24.0);
+///     plugin.set_curve_hints(CurveKind::GainResponse, Some(hints))?;
+///     let Some(mut curve) = plugin.mini_curve_display() else { return Ok(Vec::new()) };
+///     curve.set_observed(true);
+///     let count = curve.axis_names().len();
+///     let mut buffers = vec![vec![0u16; 128]; count];
+///     let mut data: Vec<CurveData<'_>> = buffers
+///         .iter_mut()
+///         .map(|values| CurveData::new(CurveKind::Unspecified, values))
+///         .collect();
+///     let rendered = curve.render(&mut data)?;
+///     drop(data);
+///     buffers.truncate(rendered as usize);
+///     Ok(buffers)
+/// }
+/// # let _ = paint;
+/// ```
+///
+/// # Using it
+///
+/// A curve is a row of `u16` points the plugin fills into a buffer the host owns. A plugin may give
+/// several curves (a filter's gain and phase response), each with a [`CurveKind`] that says what
+/// its axes mean.
+///
+/// 1. Offer the extension with
+///    [`HostExtensions::MINI_CURVE_DISPLAY`](crate::HostExtensions::MINI_CURVE_DISPLAY) in
+///    [`Host::with_extensions`](crate::Host::with_extensions).
+/// 2. Tell the plugin the ranges of the axes with
+///    [`Plugin::set_curve_hints`](crate::Plugin::set_curve_hints), one [`CurveKind`] at a time (the
+///    plugin reads them with the host's `get_hints`).
+/// 3. Call [`set_observed(true)`](Self::set_observed) while a mixer strip shows the curve, and
+///    `false` when it stops: becoming observed invalidates the curve and its axis names.
+/// 4. Read the axis names with [`axis_names`](Self::axis_names), whose length is the number of
+///    curves the plugin wants painted, then call [`render`](Self::render) with one [`CurveData`]
+///    per curve, each over a buffer of the width the strip paints.
+///
+/// # What the host must do
+///
+/// A plugin says its curve changed with `clap_host_mini_curve_display::changed`, which arrives as
+/// [`Notices::mini_curve`](crate::Notices::mini_curve), the flags of every call ORed
+/// ([`MiniCurveChanged`]). After one the app renders again (and reads the
+/// axis names again after [`MiniCurveChanged::AXIS_NAME`](crate::MiniCurveChanged::AXIS_NAME)). A
+/// plugin may declare its curve dynamic (it changes without telling, as a gain-reduction trace
+/// does) with `set_dynamic`, which arrives as
+/// [`Notices::mini_curve_dynamic`](crate::Notices::mini_curve_dynamic): the app then redraws on its
+/// own clock instead of waiting for `changed`.
 pub struct PluginMiniCurveDisplay<'a, C> {
     view: View<'a, clap_plugin_mini_curve_display>,
     /// What the app last said with [`set_observed`](Self::set_observed), kept by the plugin.
@@ -159,8 +287,8 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         })
     }
 
-    /// How many curves the plugin wants painted; 0 without `get_curve_count`. [`axis_names`](Self::axis_names)
-    /// reports it as its length.
+    /// How many curves the plugin wants painted; 0 without `get_curve_count`.
+    /// [`axis_names`](Self::axis_names) reports it as its length.
     #[must_use]
     fn curve_count(&mut self) -> u32 {
         self.view.ext().get_curve_count.map_or(0, |count| {
@@ -169,18 +297,46 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         })
     }
 
-    /// Renders the curves into `out`, first curve first (`render`): the host paints each over the one
-    /// before. Returns how many curves were rendered, at most `out.len()`; each of those has its
-    /// [`kind`](CurveData::kind) set by the plugin and its points filled in.
+    /// Renders the curves into `out`, first curve first (`render`): the host paints each over the
+    /// one before. Returns how many curves were rendered, at most `out.len()`; each of those has
+    /// its [`kind`](CurveData::kind) set by the plugin and its points filled in.
     ///
-    /// A curve whose kind the plugin sets to a value CLAP does not define ends the count before it. The
-    /// count is 0, with the plugin not called, when `out` is longer than `u32::MAX` or the plugin has no
-    /// `render`; a buffer longer than `u32::MAX` points is cut to what CLAP counts.
+    /// A curve whose kind the plugin sets to a value CLAP does not define ends the count before it.
+    /// The count is 0, with the plugin not called, when `out` is longer than `u32::MAX` or the
+    /// plugin has no `render`; a buffer longer than `u32::MAX` points is cut to what CLAP counts.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::InvalidInput`], without calling the plugin, while the curve is not observed
-    /// ([`set_observed`](Self::set_observed)): mini-curve-display.h says `render` can't be called then.
+    /// ([`set_observed`](Self::set_observed)): mini-curve-display.h says `render` can't be called
+    /// then.
+    ///
+    /// # Examples
+    ///
+    /// A curve nobody is shown is not rendered:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_clap_test_plugin::library_path();
+    /// # // The test plugin offers its draft extensions only when told to.
+    /// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+    /// # let test = unsafe { libloading::Library::new(&path) }?;
+    /// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+    /// # offer(0x7FFF);
+    /// # let entry = Entry::open(&path)?;
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::ErrorKind;
+    ///
+    /// let mut curve = plugin.mini_curve_display().ok_or("no curve")?;
+    /// let hidden = curve.render(&mut []);
+    /// assert_eq!(hidden.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn render(&mut self, out: &mut [CurveData<'_>]) -> Result<u32, Error> {
         if !*self.observed {
             return Err(Error::new(
@@ -218,10 +374,14 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         Ok(count)
     }
 
-    /// Tells the plugin whether the curve is observed (`set_observed`). While it is not, `render` is not to
-    /// be called ([`render`](Self::render) refuses); becoming observed invalidates the curve and its axis
-    /// names. Does nothing to the plugin when it has no `set_observed`, but the binding's own record of
-    /// the state changes either way.
+    /// Tells the plugin whether the curve is observed (`set_observed`). While it is not, `render`
+    /// is not to be called ([`render`](Self::render) refuses); becoming observed invalidates the
+    /// curve and its axis names. Does nothing to the plugin when it has no `set_observed`, but the
+    /// binding's own record of the state changes either way.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginMiniCurveDisplay`] for an example.
     pub fn set_observed(&mut self, observed: bool) {
         *self.observed = observed;
         if let Some(set) = self.view.ext().set_observed {
@@ -230,16 +390,18 @@ impl<'a, C: Main> PluginMiniCurveDisplay<'a, C> {
         }
     }
 
-    /// The names of the axes of each curve, curve 0 first (`get_axis_name`): the count is read now, and each
-    /// item asks the plugin for one curve with the binding's own buffers, grown once for a longer name.
+    /// The names of the axes of each curve, curve 0 first (`get_axis_name`): the count is read now,
+    /// and each item asks the plugin for one curve with the binding's own buffers, grown once for a
+    /// longer name.
     ///
     /// An item is an `Err` when the plugin answers false for a curve it counted
     /// ([`ErrorKind::Refused`]), a name is not UTF-8 or the plugin has no `get_axis_name`
-    /// ([`ErrorKind::Malformed`]). The iterator's length is the number of curves the plugin wants painted:
-    /// 0 when it has no `get_curve_count`.
+    /// ([`ErrorKind::Malformed`]). The iterator's length is the number of curves the plugin wants
+    /// painted: 0 when it has no `get_curve_count`.
     ///
-    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants every
-    /// readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the first with `?`.
+    /// The walk continues after an `Err` item: the next item is still read, so a caller that wants
+    /// every readable item skips the errors (`filter_map(Result::ok)`) instead of stopping at the
+    /// first with `?`.
     pub fn axis_names(&mut self) -> AxisNames<'_> {
         let end = self.curve_count();
         AxisNames {
@@ -355,9 +517,9 @@ impl ExactSizeIterator for AxisNames<'_> {}
 
 impl FusedIterator for AxisNames<'_> {}
 
-/// The rules of mini-curve-display.h for the hints of a curve of `kind`: every value finite, each minimum
-/// at most its maximum, a response curve's x (in Hz, logarithmic) above 0, and a time axis starting at 0
-/// ("x_min is always 0") and lasting more than 0.
+/// The rules of mini-curve-display.h for the hints of a curve of `kind`: every value finite, each
+/// minimum at most its maximum, a response curve's x (in Hz, logarithmic) above 0, and a time axis
+/// starting at 0 ("x_min is always 0") and lasting more than 0.
 pub(crate) fn hints_valid(kind: CurveKind, h: &CurveHints) -> bool {
     let x_ok = match kind {
         CurveKind::GainResponse | CurveKind::PhaseResponse => h.x_min > 0.0,

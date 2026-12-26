@@ -13,7 +13,10 @@ use crate::host_state::HostState;
 use crate::plugin::{Main, PluginPtr};
 use crate::stream::{InStream, OutStream};
 
-/// What a state is saved or loaded for (`clap_plugin_state_context_type`).
+/// Why a host is saving or loading a state (`clap_plugin_state_context_type`).
+///
+/// A plugin may keep less in a preset than in a copy of itself. See [`PluginStateContext`] for an
+/// example of saving with one.
 ///
 /// # Examples
 ///
@@ -59,11 +62,62 @@ impl TryFrom<u32> for StateContext {
     }
 }
 
-/// The plugin's contextual state hook (`clap_plugin_state_context`, id `clap.state-context/2`): `save` and
-/// `load`, both `[main-thread]`.
+/// Saves and loads a plugin's state for a stated purpose, such as a preset the user keeps.
 ///
-/// Its streams are [`PluginState`](crate::PluginState)'s. A plugin that has it has `state` too
-/// (state-context.h); the state saved here may be loaded by either.
+/// A preset need not hold everything a project does: a plugin may leave out what belongs to one
+/// project. Ask for this with [`Plugin::state_context`](crate::Plugin::state_context), which
+/// answers `None` when the plugin makes no such difference. This is `clap_plugin_state_context` (id
+/// `clap.state-context/2`), and both calls are `[main-thread]`.
+///
+/// # Examples
+///
+/// Saving a preset and loading it back:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::StateContext;
+///
+/// let state = plugin.state_context().ok_or("no state contexts")?;
+/// let mut preset = Vec::new();
+/// state.save(&mut preset, StateContext::ForPreset)?;
+/// state.load(preset.as_slice(), StateContext::ForPreset)?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Duplicating one plugin's state into another:
+///
+/// ```no_run
+/// use tutti_clap::StateContext;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// fn duplicate(from: &mut Plugin<Inactive>, to: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+///     let (Some(source), Some(target)) = (from.state_context(), to.state_context()) else {
+///         return Ok(());
+///     };
+///     let mut bytes = Vec::new();
+///     source.save(&mut bytes, StateContext::ForDuplicate)?;
+///     target.load(bytes.as_slice(), StateContext::ForDuplicate)
+/// }
+/// ```
+///
+/// # Specification
+///
+/// Its streams are [`PluginState`](crate::PluginState)'s. A plugin that has this extension has
+/// `state` too (state-context.h), and a state saved here may be loaded by either.
+///
+/// # Using it
+///
+/// A plugin may keep less in a preset than in a project, and more when it is duplicated. The
+/// streams, the thread rule and the errors are those of [`PluginState`](crate::PluginState), and so
+/// is the host's duty under [`HostExtensions::STATE`](crate::HostExtensions::STATE). An app may
+/// fall back to [`Plugin::state`](crate::Plugin::state) for a plugin without this.
 pub struct PluginStateContext<'a, C> {
     view: View<'a, clap_plugin_state_context>,
     host_state: &'a HostState,
@@ -87,12 +141,16 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         })
     }
 
-    /// Writes the plugin state for `context` to `out` (`[main-thread]`).
+    /// Writes the plugin's state for `context` to `out` (`[main-thread]`).
     ///
     /// # Errors
     ///
-    /// As [`PluginState::save`](crate::PluginState::save), including [`ErrorKind::Busy`] with the
-    /// `unstable-drafts` feature.
+    /// The kinds of [`PluginState::save`](crate::PluginState::save), including `ErrorKind::Busy`
+    /// with the `unstable-drafts` feature.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginStateContext`] for an example.
     pub fn save(&self, mut out: impl Write, context: StateContext) -> Result<(), Error> {
         self.save_to(&mut out, context)
     }
@@ -121,12 +179,17 @@ impl<'a, C: Main> PluginStateContext<'a, C> {
         stream.finish("save the state for a context", accepted)
     }
 
-    /// Reads the plugin state for `context` from `input` (`[main-thread]`); the state may have been saved
-    /// for another context, or by `state`.
+    /// Restores the plugin's state for `context` from `input` (`[main-thread]`).
+    ///
+    /// The state may have been saved for another context, or by `state`.
     ///
     /// # Errors
     ///
-    /// As [`PluginState::load`](crate::PluginState::load).
+    /// The kinds of [`PluginState::load`](crate::PluginState::load).
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginStateContext`] for an example.
     pub fn load(&self, mut input: impl Read, context: StateContext) -> Result<(), Error> {
         self.load_from(&mut input, context)
     }

@@ -59,13 +59,87 @@ impl TryFrom<u32> for SampleSize {
     }
 }
 
-/// Activating and deactivating audio ports (`clap_plugin_audio_ports_activation`).
+/// Switches a plugin's ports off and on, so that an unused one, such as a sidechain, costs nothing.
 ///
-/// Ports are active after a plugin is created. `set_active` is `[active ? audio-thread : main-thread]`: it
-/// exists on the view of an [`Inactive`] plugin, and on the [`Audio`] view only when the plugin said
-/// [`can_activate_while_processing`](Self::can_activate_while_processing) at activation. The view of an
-/// [`Active`](crate::Active) plugin has `can_activate_while_processing` and no `set_active`. See the
-/// module.
+/// A *port* is one bundle of audio channels going into or out of a plugin. Every port is on after a
+/// plugin is created. Ask for this with
+/// [`Plugin::audio_ports_activation`](crate::Plugin::audio_ports_activation), which answers `None`
+/// when the plugin cannot switch ports. This is `clap_plugin_audio_ports_activation`.
+///
+/// # Examples
+///
+/// Switching the input off before the plugin runs:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{Direction, SampleSize};
+///
+/// let mut ports = plugin.audio_ports_activation().ok_or("cannot switch ports")?;
+/// assert!(!ports.can_activate_while_processing());
+/// ports.set_active(Direction::Input, 0, false, SampleSize::F32)?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Switching an output off before activation:
+///
+/// ```no_run
+/// use tutti_clap::Direction;
+/// use tutti_clap::SampleSize;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// /// Turns off the second output before activation, and asks for 32-bit buffers on the first.
+/// fn use_one_output(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+///     if let Some(activation) = plugin.audio_ports_activation() {
+///         activation.set_active(Direction::Output, 1, false, SampleSize::Unspecified)?;
+///         activation.set_active(Direction::Output, 0, true, SampleSize::F32)?;
+///     }
+///     Ok(())
+/// }
+/// # let _ = use_one_output;
+/// ```
+///
+/// # Using it
+///
+/// An inactive port costs the plugin nothing: the host does not supply it, or ignores it. This
+/// keeps the port layout of [`PluginAudioPorts`](crate::PluginAudioPorts) as it is, unlike
+/// [`PluginAudioPortsConfig`](crate::PluginAudioPortsConfig) and
+/// [`PluginConfigurableAudioPorts`](crate::PluginConfigurableAudioPorts), which change the layout.
+/// On an [`Inactive`] plugin, [`set_active`](Self::set_active) runs on the main thread: do it
+/// before [`activate`](crate::Plugin::activate). On the audio thread,
+/// [`AudioThread::audio_ports_activation`](crate::AudioThread::audio_ports_activation) gives the
+/// [`Audio`] view. The extension has no host side.
+///
+/// # Blocks and inactive ports
+///
+/// The binding records each switch the plugin accepts. A block carries buffers for the active ports
+/// only, in port order: the `i`-th slot is the `i`-th active port. An inactive port is given zeros
+/// the binding owns, with its `constant_mask` set, as audio-ports-activation.h asks ("they shall be
+/// filled with 0 ... and the constant_mask shall be set"); its output is discarded. Every port is
+/// active until switched off, and again after
+/// [`PluginAudioPortsConfig::select`](crate::PluginAudioPortsConfig::select) or the plugin's
+/// `audio_ports.rescan(LIST)`. A switch outlives the activation it was made in.
+///
+/// [`activate::<f64>`](crate::Plugin::activate) is
+/// [`ErrorKind::Unsupported`] when an *active* port lacks
+/// `CLAP_AUDIO_PORT_SUPPORTS_64BITS`. Every port takes 32-bit ("32 bits support is required for
+/// both host and plugins. 64 bits audio is optional.", audio-ports.h). In such an activation an
+/// inactive port without the flag gets 32-bit zeros, also when it has
+/// `CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE`: that flag binds ports that are used with each
+/// other, and a deactivated port carries no audio.
+///
+/// # When the ports can be switched
+///
+/// `set_active` is `[active ? audio-thread : main-thread]`. It exists on the view of an
+/// [`Inactive`] plugin, and on the [`Audio`] view only when the plugin said
+/// [`can_activate_while_processing`](Self::can_activate_while_processing) at activation. The view
+/// of an [`Active`](crate::Active) plugin has `can_activate_while_processing` and no `set_active`.
 #[derive(Debug)]
 pub struct PluginAudioPortsActivation<'a, C> {
     view: View<'a, clap_plugin_audio_ports_activation>,
@@ -175,11 +249,15 @@ impl<'a, C> PluginAudioPortsActivation<'a, C> {
 }
 
 impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
-    /// Whether the plugin supports switching ports while it processes (`[main-thread]`); `false` when the
-    /// plugin has no `can_activate_while_processing`.
+    /// Whether the plugin supports switching ports while it processes (`[main-thread]`); `false`
+    /// when the plugin has no `can_activate_while_processing`.
     ///
-    /// The answer is read when the plugin is activated and decides whether the [`Audio`] view's `set_active`
-    /// calls the plugin.
+    /// The answer is read when the plugin is activated and decides whether the [`Audio`] view's
+    /// `set_active` calls the plugin.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginAudioPortsActivation`] for an example.
     #[must_use]
     pub fn can_activate_while_processing(&self) -> bool {
         self.view
@@ -195,20 +273,44 @@ impl<C: crate::plugin::Main> PluginAudioPortsActivation<'_, C> {
 impl PluginAudioPortsActivation<'_, Inactive> {
     /// Activates or deactivates a port while the plugin is deactivated (`[main-thread]`).
     ///
-    /// The binding records what the plugin accepts. A block of the next activation carries buffers for the
-    /// active ports only, and the binding gives an inactive one zeroed buffers of its own, constant-masked,
-    /// as audio-ports-activation.h asks ("they shall be filled with 0 ... and the constant_mask shall be
-    /// set"). Every port is active until switched off, and again after
-    /// [`select`](crate::PluginAudioPortsConfig::select) or the plugin's `audio_ports.rescan(LIST)`.
+    /// The binding records what the plugin accepts. A block of the next activation carries buffers
+    /// for the active ports only, and the binding gives an inactive one zeroed buffers of its own,
+    /// constant-masked, as audio-ports-activation.h asks ("they shall be filled with 0 ... and the
+    /// constant_mask shall be set"). Every port is active until switched off, and again after
+    /// [`select`](crate::PluginAudioPortsConfig::select) or the plugin's
+    /// `audio_ports.rescan(LIST)`.
     ///
-    /// `port_index` is the port's index in `direction`, as [`PluginAudioPorts::port`](crate::PluginAudioPorts::port) takes it, and
-    /// `sample_size` is what the host will give it (a port that is off ignores it).
+    /// `port_index` is the port's index in `direction`, as
+    /// [`PluginAudioPorts::port`](crate::PluginAudioPorts::port) takes it, and `sample_size` is
+    /// what the host will give it (a port that is off ignores it).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are invalid. A false for a port
-    /// switched on that is on already is no error, since the port is as asked: some plugins answer false to every call.
-    /// [`ErrorKind::Malformed`] when the plugin has no `set_active`.
+    /// [`ErrorKind::Refused`] when the plugin returns false: it failed, or the arguments are
+    /// invalid. A false for a port switched on that is on already is no error, since the port is as
+    /// asked: some plugins answer false to every call. [`ErrorKind::Malformed`] when the plugin has
+    /// no `set_active`.
+    ///
+    /// # Examples
+    ///
+    /// A port the plugin does not switch off is refused:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::{Direction, ErrorKind, SampleSize};
+    ///
+    /// let mut ports = plugin.audio_ports_activation().ok_or("cannot switch ports")?;
+    /// let refused = ports.set_active(Direction::Input, 3, false, SampleSize::F32);
+    /// assert_eq!(refused.unwrap_err().kind(), ErrorKind::Refused);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set_active(
         &self,
         direction: Direction,
@@ -227,10 +329,39 @@ impl PluginAudioPortsActivation<'_, Audio> {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin said it cannot change ports while processing (the plugin is
-    /// not called), or when the plugin returns false; [`ErrorKind::Unsupported`] (the plugin is not called)
-    /// for switching on a port without `SUPPORTS_64BITS` in an activation for 64-bit audio; [`ErrorKind::Malformed`] when the plugin has no
-    /// `set_active`.
+    /// [`ErrorKind::Refused`] when the plugin said it cannot change ports while processing (the
+    /// plugin is not called), or when the plugin returns false; [`ErrorKind::Unsupported`] (the
+    /// plugin is not called) for switching on a port without `SUPPORTS_64BITS` in an activation for
+    /// 64-bit audio; [`ErrorKind::Malformed`] when the plugin has no `set_active`.
+    ///
+    /// # Examples
+    ///
+    /// A plugin that said it cannot switch ports while processing is not asked:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// # let (mut plugin, mut processor) = plugin.activate::<f32>(
+    /// #     tutti_clap::tutti_units::SampleRate::new(48_000.0).ok_or("rate")?,
+    /// #     tutti_clap::tutti_units::Samples::new(1),
+    /// #     tutti_clap::tutti_buffers::MaxBlock::new(tutti_clap::tutti_units::Samples::new(256))
+    /// #         .ok_or("block")?,
+    /// #     tutti_clap::EventCapacity::new(16, 256),
+    /// # )?;
+    /// use tutti_clap::{Direction, ErrorKind, SampleSize};
+    ///
+    /// let (mut audio, _main) = plugin.enter_on_main_thread(&mut processor)?;
+    /// let mut ports = audio.audio_ports_activation().ok_or("cannot switch ports")?;
+    /// let refused = ports.set_active(Direction::Input, 0, false, SampleSize::F32);
+    /// assert_eq!(refused.unwrap_err().kind(), ErrorKind::Refused);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set_active(
         &self,
         direction: Direction,

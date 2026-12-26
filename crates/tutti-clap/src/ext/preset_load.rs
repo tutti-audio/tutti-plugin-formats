@@ -66,9 +66,9 @@ impl<'a> From<&'a PresetLocationOwned> for PresetLocation<'a> {
 }
 
 impl PresetLocationOwned {
-    /// The location a plugin passed to the host: `None` for a kind CLAP does not define, a file location
-    /// that is null (or, off unix, not UTF-8), or a plugin location that is not null (preset-discovery.h: "the location
-    /// must then be null").
+    /// The location a plugin passed to the host: `None` for a kind CLAP does not define, a file
+    /// location that is null (or, off unix, not UTF-8), or a plugin location that is not null
+    /// (preset-discovery.h: "the location must then be null").
     ///
     /// # Safety
     ///
@@ -135,10 +135,73 @@ pub(crate) fn path_to_c(call: &'static str, path: &Path) -> Result<CString, Erro
     CString::new(bytes).map_err(|_| invalid("the path holds a NUL"))
 }
 
-/// The plugin's preset-load hook (`clap_plugin_preset_load`): [`from_location`](Self::from_location),
-/// `[main-thread]`.
+/// Switches a plugin to one of its presets, so that its sound and knobs change.
 ///
-/// The same ABI answers to the stable id and to its `_COMPAT` id.
+/// A *preset* is a saved sound the user picks by name, from a file or from inside the plugin. Ask
+/// for this with [`Plugin::preset_load`](crate::Plugin::preset_load), which answers `None` when the
+/// host cannot load this plugin's presets. To find what presets there are, see
+/// [`PresetDiscoveryFactory`](crate::PresetDiscoveryFactory).
+///
+/// # Examples
+///
+/// Loading a preset the plugin keeps inside itself, by its load key:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::PresetLocation;
+///
+/// let presets = plugin.preset_load().ok_or("no preset loading")?;
+/// presets.from_location(PresetLocation::Plugin, Some("pad/bright"))?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// This is `clap_plugin_preset_load`. The same ABI answers to the stable id and to its `_COMPAT`
+/// id.
+///
+/// Loading a preset file:
+///
+/// ```no_run
+/// use std::path::Path;
+/// use tutti_clap::PresetLocation;
+/// use tutti_clap::{Inactive, Plugin};
+///
+/// fn load(plugin: &mut Plugin<Inactive>, path: &Path) -> Result<bool, tutti_clap::Error> {
+///     let Some(presets) = plugin.preset_load() else { return Ok(false) };
+///     presets.from_location(PresetLocation::File(path), None)?;
+///     Ok(true)
+/// }
+/// ```
+///
+/// # Using it
+///
+/// Preset discovery lists presets with a location and, for a container file, a load key. The plugin
+/// reads the preset in its own format, so the host needs no parser. The view exists on an
+/// [`Inactive`](crate::Inactive) or an [`Active`](crate::Active) plugin and is `[main-thread]`.
+///
+/// # What the host must do
+///
+/// A host that offers [`HostExtensions::PRESET_LOAD`](crate::HostExtensions::PRESET_LOAD) with
+/// [`Host::with_extensions`](crate::Host::with_extensions) promises to read these from
+/// [`Plugin::host_events`](crate::Plugin::host_events):
+///
+/// - [`HostEvent::PresetError`](crate::HostEvent::PresetError): the plugin could not load a preset,
+///   with the OS error and a message when it gave them. The app reports it to the user;
+///   `from_location` also returns [`ErrorKind::Refused`] for the same
+///   failure.
+/// - [`HostEvent::PresetLoaded`](crate::HostEvent::PresetLoaded): the plugin loaded a preset by
+///   itself (the user picked one in its gui), so the app updates its own preset browser. Both
+///   events carry a [`PresetLocationOwned`].
+///
+/// # Specification
+///
+/// `preset-load.h`.
 #[derive(Debug)]
 pub struct PluginPresetLoad<'a, C> {
     view: View<'a, clap_plugin_preset_load>,
@@ -155,18 +218,42 @@ impl<'a, C: Main> PluginPresetLoad<'a, C> {
         })
     }
 
-    /// Loads a preset in the plugin's native format from `location` (`[main-thread]`): the preset discovery
-    /// gives the location and the `load_key` (set when the location is a container file, else `None`).
+    /// Loads the preset at `location`, in the plugin's native format (`[main-thread]`).
     ///
-    /// A plugin that fails calls the host's `on_error`, which arrives as
+    /// Preset discovery gives the location and the `load_key`. The key picks one preset out of a
+    /// location that holds several (a container file), and is `None` otherwise.
+    ///
+    /// A plugin that fails calls the host's `on_error`. It arrives as
     /// [`HostEvent::PresetError`](crate::HostEvent::PresetError) when the host offered
     /// [`PRESET_LOAD`](crate::HostExtensions::PRESET_LOAD).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the path or the key holds a NUL (or the
-    /// path is not UTF-8 off unix); [`ErrorKind::Refused`] when the plugin returns false;
-    /// [`ErrorKind::Malformed`] when it has no `from_location`.
+    /// - [`ErrorKind::InvalidInput`], without calling the plugin, when the path or the key holds a
+    ///   NUL (or the path is not UTF-8 off unix).
+    /// - [`ErrorKind::Refused`] when the plugin returns false.
+    /// - [`ErrorKind::Malformed`] when it has no `from_location`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginPresetLoad`] for an example, and this one for a key that cannot be passed:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::{ErrorKind, PresetLocation};
+    ///
+    /// let presets = plugin.preset_load().ok_or("no preset loading")?;
+    /// let refused = presets.from_location(PresetLocation::Plugin, Some("pad\0bright"));
+    /// assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn from_location(
         &self,
         location: PresetLocation<'_>,

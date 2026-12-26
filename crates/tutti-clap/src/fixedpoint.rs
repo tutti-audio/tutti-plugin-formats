@@ -6,13 +6,25 @@ pub const BEATTIME_FACTOR: i64 = clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR;
 /// How many fixed-point units make one second (`CLAP_SECTIME_FACTOR`).
 pub const SECTIME_FACTOR: i64 = clap_sys::fixedpoint::CLAP_SECTIME_FACTOR;
 
-/// A fixed-point value could not be made: the float is not finite or does not fit.
+/// A number too large for CLAP's fixed point, or not finite.
+///
+/// *Fixed point* stores a fraction as a whole number of small steps.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 #[error("{0} does not fit CLAP's 31-bit fixed point")]
 pub struct OutOfFixedRange(f64);
 
 impl OutOfFixedRange {
-    /// The float that did not fit.
+    /// Returns the number that did not fit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::BeatTime;
+    /// use tutti_units::{Beat, TryRoundFrom};
+    ///
+    /// let error = BeatTime::try_round_from(Beat::new(1.0e30)).unwrap_err();
+    /// assert_eq!(error.value(), 1.0e30);
+    /// ```
     #[must_use]
     pub fn value(self) -> f64 {
         self.0
@@ -28,13 +40,17 @@ macro_rules! fixed {
         pub struct $name(i64);
 
         impl $name {
-            /// The fixed-point value with this raw count of `1 / 2^31` units.
+            /// Creates the value with this raw count of `1 / 2^31` units.
+            ///
+            /// See the [type's example](Self#examples).
             #[must_use]
             pub const fn from_raw(raw: i64) -> Self {
                 Self(raw)
             }
 
-            /// The raw count of `1 / 2^31` units.
+            /// Returns the raw count of `1 / 2^31` units.
+            ///
+            /// See the [type's example](Self#examples).
             #[must_use]
             pub const fn raw(self) -> i64 {
                 self.0
@@ -66,6 +82,13 @@ macro_rules! fixed {
 fixed! {
     /// A position in beats, as `clap_beattime`: a count of `1 / 2^31` beat.
     ///
+    /// CLAP keeps a transport position in an `i64` that counts `1 / 2^31` of the unit, so the
+    /// position is exact and compares without rounding.
+    ///
+    /// Converting to fixed point rounds to the nearest step and can fail with [`OutOfFixedRange`]
+    /// (a float that is NaN, infinite or too large); converting back cannot, though it may round
+    /// as `f64` does. The conversions are [`TryRoundFrom`] and [`RoundFrom`].
+    ///
     /// # Examples
     ///
     /// ```
@@ -74,13 +97,26 @@ fixed! {
     ///
     /// let time = BeatTime::try_round_from(Beat::new(1.5)).unwrap();
     /// assert_eq!(time.raw(), 3 << 30);
+    /// assert_eq!(BeatTime::from_raw(3 << 30), time);
     /// assert_eq!(Beat::round_from(time), Beat::new(1.5));
+    ///
+    /// let half = BeatTime::try_round_from(Beat::new(0.5)).unwrap();
+    /// assert_eq!(half.raw(), tutti_clap::BEATTIME_FACTOR / 2);
+    /// assert_eq!(Beat::round_from(half), Beat::new(0.5));
+    /// assert!(BeatTime::try_round_from(Beat::new(f64::MAX)).is_err());
     /// ```
     BeatTime, BEATTIME_FACTOR, Beat
 }
 
 fixed! {
     /// A position in seconds, as `clap_sectime`: a count of `1 / 2^31` second.
+    ///
+    /// CLAP keeps a transport position in an `i64` that counts `1 / 2^31` of the unit, so the
+    /// position is exact and compares without rounding.
+    ///
+    /// Converting to fixed point rounds to the nearest step and can fail with [`OutOfFixedRange`]
+    /// (a float that is NaN, infinite or too large); converting back cannot, though it may round
+    /// as `f64` does. The conversions are [`TryRoundFrom`] and [`RoundFrom`].
     ///
     /// # Examples
     ///
@@ -90,6 +126,7 @@ fixed! {
     ///
     /// let time = SecTime::try_round_from(Seconds::new(2.0)).unwrap();
     /// assert_eq!(time.raw(), 1 << 32);
+    /// assert_eq!(SecTime::from_raw(1 << 32), time);
     /// assert_eq!(Seconds::round_from(time), Seconds::new(2.0));
     /// ```
     SecTime, SECTIME_FACTOR, Seconds

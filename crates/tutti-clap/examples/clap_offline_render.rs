@@ -1,5 +1,6 @@
-//! Runs a sine wave through a plugin without an audio device:
-//! `cargo run --example clap_offline_render -- path/to/plugin.clap [plugin id] [blocks]`.
+//! Runs a sine wave through a plugin without an audio device.
+//!
+//! Run it with `cargo run --example clap_offline_render -- path/to/plugin.clap [plugin id] [blocks]`.
 //!
 //! It opens the library, creates the plugin (the one named, or the first), reads the plugin's audio ports,
 //! activates it at 48 kHz, feeds a 440 Hz sine into every input channel, processes `blocks` blocks of 256

@@ -52,10 +52,10 @@ bitflags! {
 /// ```
 ///
 /// The plugin reads the track through `track_info.get`, which fills a `clap_track_info` whose
-/// `audio_port_type` points into storage the binding owns. The header gives that pointer no longer lifetime
-/// than the plugin's `get` call, so the pointer is valid during that call only: a plugin that keeps it
-/// reads freed or replaced storage ([`Plugin::update_track_info`](crate::Plugin::update_track_info)
-/// replaces it).
+/// `audio_port_type` points into storage the binding owns. The header gives that pointer no longer
+/// lifetime than the plugin's `get` call, so the pointer is valid during that call only: a plugin
+/// that keeps it reads freed or replaced storage
+/// ([`Plugin::update_track_info`](crate::Plugin::update_track_info) replaces it).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -73,6 +73,10 @@ pub struct TrackInfo {
 
 impl TrackInfo {
     /// The info with the track's `name`.
+    ///
+    /// # Examples
+    ///
+    /// See [`TrackInfo`] for an example.
     #[must_use]
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -80,6 +84,10 @@ impl TrackInfo {
     }
 
     /// The info with the track's `color`.
+    ///
+    /// # Examples
+    ///
+    /// See [`TrackInfo`] for an example.
     #[must_use]
     pub fn with_color(mut self, color: RGBA8) -> Self {
         self.color = Some(color);
@@ -87,6 +95,10 @@ impl TrackInfo {
     }
 
     /// The info with the track's audio channel count and port type.
+    ///
+    /// # Examples
+    ///
+    /// See [`TrackInfo`] for an example.
     #[must_use]
     pub fn with_audio(mut self, channels: ChannelCount, port_type: Option<PortType>) -> Self {
         self.audio = Some((channels, port_type));
@@ -94,6 +106,10 @@ impl TrackInfo {
     }
 
     /// The info with the kind of track.
+    ///
+    /// # Examples
+    ///
+    /// See [`TrackInfo`] for an example.
     #[must_use]
     pub fn with_flags(mut self, flags: TrackFlags) -> Self {
         self.flags = flags;
@@ -101,15 +117,16 @@ impl TrackInfo {
     }
 }
 
-/// A [`TrackInfo`] as the C struct a plugin copies, with the string its `audio_port_type` points at.
+/// A [`TrackInfo`] as the C struct a plugin copies, with the string its `audio_port_type` points
+/// at.
 pub(crate) struct StoredTrackInfo {
     pub(crate) info: clap_track_info,
     _port_type: Option<CString>,
 }
 
 impl StoredTrackInfo {
-    /// The string the info's `audio_port_type` points at, handed to the caller to keep alive (or to replace
-    /// with an equal one it already keeps, repointing the info).
+    /// The string the info's `audio_port_type` points at, handed to the caller to keep alive (or to
+    /// replace with an equal one it already keeps, repointing the info).
     pub(crate) fn take_port_type(&mut self) -> Option<CString> {
         self._port_type.take()
     }
@@ -120,8 +137,8 @@ impl TrackInfo {
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when the name holds a NUL or is 256 bytes or more, the channel count is
-    /// above `i32::MAX`, or the port type holds a NUL.
+    /// [`ErrorKind::InvalidInput`] when the name holds a NUL or is 256 bytes or more, the channel
+    /// count is above `i32::MAX`, or the port type holds a NUL.
     pub(crate) fn to_c(&self) -> Result<StoredTrackInfo, Error> {
         let invalid = |what| Error::new(ErrorKind::InvalidInput, "create the plugin", what);
         let mut info = clap_track_info {
@@ -185,9 +202,86 @@ impl TrackInfo {
     }
 }
 
-/// The plugin's track-info hook (`clap_plugin_track_info`): [`changed`](Self::changed), `[main-thread]`.
+/// Lets a plugin show the name and colour of the track it is on, in its own window.
 ///
-/// The same ABI answers to the stable id and to its `_COMPAT` id.
+/// An app usually does not need this type:
+/// [`Plugin::update_track_info`](crate::Plugin::update_track_info) stores the track and notifies
+/// the plugin. Ask for it with [`Plugin::track_info`](crate::Plugin::track_info) only to repeat
+/// that notification. This is `clap_plugin_track_info`; the same ABI answers to the stable id and
+/// to its `_COMPAT` id.
+///
+/// # Examples
+///
+/// Telling a plugin which track it is on:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::TrackInfo;
+///
+/// let track = TrackInfo::default().with_name("Drums");
+/// plugin.update_track_info(Some(track))?;
+///
+/// // Later, to say it again:
+/// plugin.track_info().ok_or("shows no track")?.changed();
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Telling a plugin it moved to a bus:
+///
+/// ```no_run
+/// use tutti_clap::PortType;
+/// use tutti_clap::{TrackFlags, TrackInfo};
+/// use tutti_clap::{Inactive, Plugin};
+/// use tutti_clap::rgb::RGBA8;
+/// use tutti_clap::tutti_buffers::ChannelCount;
+///
+/// fn move_to_bus(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+///     let bus = TrackInfo::default()
+///         .with_name("Drum bus")
+///         .with_color(RGBA8 { r: 200, g: 80, b: 40, a: 255 })
+///         .with_audio(ChannelCount::STEREO, Some(PortType::Stereo))
+///         .with_flags(TrackFlags::BUS);
+///     plugin.update_track_info(Some(bus))
+/// }
+/// ```
+///
+/// # Using it
+///
+/// A plugin on a bus, a return or the master initializes differently from one on an instrument
+/// track. The host owns that information, so the binding keeps one [`TrackInfo`] per plugin and
+/// answers the plugin's `clap_host_track_info::get` with it.
+///
+/// 1. Build a [`TrackInfo`] with its `with_*` methods: a field left unset is a fact the host does
+///    not give.
+/// 2. Pass it to
+///    [`PluginFactory::create_plugin_with_track_info`](crate::PluginFactory::create_plugin_with_track_info)
+///    when the plugin is made;
+///    [`PluginFactory::create_plugin`](crate::PluginFactory::create_plugin) makes a plugin that has
+///    no track.
+/// 3. When the track changes (renamed, recoloured, moved to another kind),
+///    [`Plugin::update_track_info`](crate::Plugin::update_track_info) stores the new value and then
+///    tells the plugin. `None` says the plugin is on no track.
+///
+/// # What the host must do
+///
+/// The flag [`HostExtensions::TRACK_INFO`](crate::HostExtensions::TRACK_INFO) offers
+/// `clap.track-info/1` to the plugin. Its promise is that the app keeps the stored info true, by
+/// calling `update_track_info` whenever the track changes. There is nothing to re-read: the
+/// plugin's `changed` is not a notice, since the host is the one who knows.
+///
+/// A name that holds a NUL or is 256 bytes or more, or a port type that holds a NUL, is
+/// [`ErrorKind::InvalidInput`] and nothing is stored.
+///
+/// # Specification
+///
+/// `track-info.h`.
 #[derive(Debug)]
 pub struct PluginTrackInfo<'a, C> {
     view: View<'a, clap_plugin_track_info>,
@@ -202,11 +296,12 @@ impl<C: Main> PluginTrackInfo<'_, C> {
         })
     }
 
-    /// Tells the plugin the track info changed (`[main-thread]`); it reads the new info from the host.
+    /// Tells the plugin the track info changed (`[main-thread]`); it reads the new info from the
+    /// host.
     ///
-    /// [`Plugin::update_track_info`](crate::Plugin::update_track_info) stores the info and calls this;
-    /// call it alone only to repeat the notification of an info that is already stored. A plugin with no
-    /// `changed` is not called.
+    /// [`Plugin::update_track_info`](crate::Plugin::update_track_info) stores the info and calls
+    /// this; call it alone only to repeat the notification of an info that is already stored. A
+    /// plugin with no `changed` is not called.
     pub fn changed(&self) {
         if let Some(changed) = self.view.ext().changed {
             // SAFETY: the plugin's own function, with its pointer, on the main thread.

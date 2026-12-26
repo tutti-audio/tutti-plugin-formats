@@ -13,24 +13,90 @@ use crate::entry::Entry;
 use crate::error::{Error, ErrorKind};
 use crate::ext::Indices;
 
-/// A place a library's plugin files are found (`clap_plugin_invalidation_source`): a change in a file there
-/// means the library's plugins may have changed.
+/// A place a library's plugin files are found (`clap_plugin_invalidation_source`): a change in a
+/// file there means the library's plugins may have changed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InvalidationSource {
-    /// The directory to watch, absolute.
+    /// The directory to look in for changes, absolute.
     pub directory: PathBuf,
-    /// The glob matched against file names (the `*`, `?` and `[...]` of a shell glob, without a path).
+    /// The glob matched against file names (the `*`, `?` and `[...]` of a shell glob, without a
+    /// path).
     pub filename_glob: String,
     /// Whether the subdirectories are scanned too.
     pub recursive_scan: bool,
 }
 
-/// A library's plugin invalidation factory, borrowed from its [`Entry`].
+/// Tells the app which folders to check, so a newly installed plugin shows up without a restart.
 ///
-/// It is `Send + Sync`: plugin-invalidation.h makes its methods `[thread-safe]`. The [`Sources`] iterator it
-/// hands out is `!Send`: one walk stays on one thread.
+/// A shell that loads other plugins names the places it finds them. Get the factory with
+/// [`Entry::plugin_invalidation_factory`](crate::Entry::plugin_invalidation_factory). This is
+/// `clap_plugin_invalidation_factory`, a draft.
+///
+/// # Examples
+///
+/// Reading the places, then saying that one changed:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_clap_test_plugin::library_path();
+/// # // The test plugin offers its draft extensions only when told to.
+/// # // SAFETY: the library is the test plugin, and its export of this name takes a `u32`.
+/// # let test = unsafe { libloading::Library::new(&path) }?;
+/// # let offer = unsafe { test.get::<extern "C" fn(u32)>(b"tutti_test_set_draft_exts\0") }?;
+/// # offer(0x7FFF);
+/// # let entry = Entry::open(&path)?;
+/// let factory = entry.plugin_invalidation_factory().ok_or("no sources")?;
+/// let sources = factory.sources().collect::<Result<Vec<_>, _>>()?;
+/// assert_eq!(sources.len(), 2);
+/// assert_eq!(sources[0].filename_glob, "*.clap");
+///
+/// // A file there changed. `false` would mean: reload the library.
+/// let _kept = factory.refresh();
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The directories to follow for a library:
+///
+/// ```no_run
+/// use std::path::PathBuf;
+///
+/// use tutti_clap::Entry;
+///
+/// // The directories to follow for a library, skipping a source the library got wrong.
+/// fn directories(entry: &Entry) -> Vec<PathBuf> {
+///     let Some(factory) = entry.plugin_invalidation_factory() else { return Vec::new() };
+///     factory
+///         .sources()
+///         .filter_map(Result::ok)
+///         .map(|source| source.directory)
+///         .collect()
+/// }
+/// # let _ = directories;
+/// ```
+///
+/// # Using it
+///
+/// A host keeps a database of the plugins it found, which goes stale when a library installs a new
+/// plugin or the user adds a preset pack.
+///
+/// 1. Open the library with [`Entry::open`](crate::Entry::open) and take the factory. It is
+///    `Send + Sync`, so a scanner thread may hold it.
+/// 2. Walk the places with [`sources`](Self::sources): each [`InvalidationSource`] is an absolute
+///    directory, a glob matched against file names there and whether subdirectories count.
+/// 3. Follow them with the OS's file notifications (the binding has none). When a matching file
+///    changes, call [`refresh`](Self::refresh); if it answers `false`, the plugin needs to be
+///    reloaded, so close the plugins made from the library and open it again.
+///
+/// The host has no flag or event for this factory: it is read, never called back.
+///
+/// # Threads
+///
+/// It is `Send + Sync`: plugin-invalidation.h makes its methods `[thread-safe]`. The [`Sources`]
+/// iterator it hands out is `!Send`: one walk stays on one thread.
 #[derive(Debug)]
 pub struct PluginInvalidationFactory<'a> {
     raw: NonNull<clap_plugin_invalidation_factory>,
@@ -44,8 +110,9 @@ unsafe impl Send for PluginInvalidationFactory<'_> {}
 unsafe impl Sync for PluginInvalidationFactory<'_> {}
 
 impl Entry {
-    /// The library's plugin invalidation factory (`clap.plugin-invalidation-factory/1`), `None` when it has
-    /// none. `get_factory` is `[thread-safe]`; the module page has the how-to.
+    /// The library's plugin invalidation factory (`clap.plugin-invalidation-factory/1`), `None`
+    /// when it has none. `get_factory` is `[thread-safe]`; [`PluginInvalidationFactory`] shows its
+    /// use.
     #[must_use]
     #[cfg_attr(docsrs, doc(cfg(feature = "unstable-drafts")))]
     pub fn plugin_invalidation_factory(&self) -> Option<PluginInvalidationFactory<'_>> {
@@ -66,10 +133,10 @@ impl<'a> PluginInvalidationFactory<'a> {
     }
 
     /// The sources, in index order (`[thread-safe]`): the count is read now, and each item asks the
-    /// factory for one index. An index the factory counted and then refuses, or a source that breaks a rule
-    /// (a text that is not UTF-8, a null directory or glob, a directory that is not absolute), is an
-    /// [`ErrorKind::Malformed`] `Err`, as a refused entry of `fs::read_dir` is. A factory with no `count`
-    /// has no sources.
+    /// factory for one index. An index the factory counted and then refuses, or a source that
+    /// breaks a rule (a text that is not UTF-8, a null directory or glob, a directory that is not
+    /// absolute), is an [`ErrorKind::Malformed`] `Err`, as a refused entry of `fs::read_dir` is. A
+    /// factory with no `count` has no sources.
     pub fn sources(&self) -> Sources<'_> {
         let end = self.vtable().count.map_or(0, |count| {
             // SAFETY: the factory's own function with its own pointer; CLAP makes it thread-safe.
@@ -83,11 +150,11 @@ impl<'a> PluginInvalidationFactory<'a> {
         }
     }
 
-    /// Refreshes the plugin files (`refresh`, `[thread-safe]`), as the invalidation of a source asked: call
-    /// it when a file a source describes changed.
+    /// Refreshes the plugin files (`refresh`, `[thread-safe]`), as the invalidation of a source
+    /// asked: call it when a file a source describes changed.
     ///
-    /// Returns `false` when the plugin needs to be reloaded (the header's own answer; also when the factory
-    /// has no `refresh`), and `true` when the library took the change without a reload.
+    /// Returns `false` when the plugin needs to be reloaded (the header's own answer; also when the
+    /// factory has no `refresh`), and `true` when the library took the change without a reload.
     pub fn refresh(&self) -> bool {
         self.vtable().refresh.is_some_and(|refresh| {
             // SAFETY: the factory's own function with its own pointer.

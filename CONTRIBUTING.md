@@ -30,7 +30,7 @@ model of the notice protocol (the `loom` job) and clippy for the macOS and Windo
 system with `--target aarch64-apple-darwin`. Its tests and doctests run on the macOS job.
 
 A README's Rust examples are compiled with the crate's doctests where the crate has a `ReadmeDoctests` item.
-The program in the repository README is not compiled by anything: try it by hand when `tutti-clap`'s API changes.
+The program in the repository README is compiled with `tutti-clap`'s doctests.
 
 ## Versions and releasing
 

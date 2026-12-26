@@ -197,6 +197,10 @@ impl TryFrom<Speaker> for SurroundChannel {
 
 impl SurroundChannel {
     /// The channel's bit in a [`ChannelMask`].
+    ///
+    /// # Examples
+    ///
+    /// See [`SurroundChannel`] for an example.
     #[must_use]
     pub fn mask(self) -> ChannelMask {
         ChannelMask::from_bits_retain(1u64 << u8::from(self))
@@ -204,8 +208,8 @@ impl SurroundChannel {
 }
 
 bitflags! {
-    /// A set of surround channels (`1 << CLAP_SURROUND_*`). A mask has no order: the order of a port's
-    /// channels is its [`channel map`](PluginSurround::channel_map).
+    /// A set of surround channels (`1 << CLAP_SURROUND_*`). A mask has no order: the order of a
+    /// port's channels is its [`channel map`](PluginSurround::channel_map).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ChannelMask: u64 {
@@ -276,10 +280,86 @@ pub fn speaker_arrangement(map: &[u8]) -> Option<SpeakerArrangement> {
     SpeakerArrangement::new(speakers).ok()
 }
 
-/// A plugin's surround channel maps (`clap_plugin_surround`).
+/// Which speaker each channel of a surround port feeds, so that a mixer can label and route them.
 ///
-/// Taken with [`Plugin::surround`](crate::Plugin::surround). Both methods are `[main-thread]` and exist
-/// for an inactive and an active plugin. See the module. The same ABI answers to the stable id and to its `_COMPAT` id.
+/// A *channel map* lists one speaker per channel, in the order the port stores them. Ask for this
+/// with [`Plugin::surround`](crate::Plugin::surround), which answers `None` when the plugin has no
+/// surround ports. This is `clap_plugin_surround`; the same ABI answers to the stable id and to its
+/// `_COMPAT` id. Both methods are `[main-thread]` and exist for an inactive and an active plugin.
+///
+/// # Examples
+///
+/// Reading which speakers a port's channels feed:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::{ChannelMask, Direction, speaker_arrangement};
+/// use tutti_clap::tutti_buffers::SpeakerArrangement;
+///
+/// let surround = plugin.surround().ok_or("no surround")?;
+/// let front = ChannelMask::FL | ChannelMask::FR;
+/// assert!(surround.is_channel_mask_supported(front)?);
+///
+/// let mut map = [0u8; 32];
+/// let stored = surround.channel_map(Direction::Output, 0, &mut map)?;
+/// assert_eq!(speaker_arrangement(&map[..stored]), Some(SpeakerArrangement::STEREO));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// A channel is a [`SurroundChannel`] (`CLAP_SURROUND_FL`, `..._LFE`, ...), a set of them is a
+/// [`ChannelMask`], and a port's channel map is one id per channel, in the order the buffer holds
+/// them.
+///
+/// The speaker arrangement of an output:
+///
+/// ```no_run
+/// use tutti_clap::Direction;
+/// use tutti_clap::speaker_arrangement;
+/// use tutti_clap::{Inactive, Plugin};
+/// use tutti_buffers::SpeakerArrangement;
+///
+/// /// The speaker arrangement of the first output port, when the plugin says one.
+/// fn output_arrangement(
+///     plugin: &mut Plugin<Inactive>,
+/// ) -> Result<Option<SpeakerArrangement>, tutti_clap::Error> {
+///     let Some(surround) = plugin.surround() else {
+///         return Ok(None);
+///     };
+///     let mut map = [0u8; 32];
+///     let stored = surround.channel_map(Direction::Output, 0, &mut map)?;
+///     Ok(speaker_arrangement(&map[..stored]))
+/// }
+/// # let _ = output_arrangement;
+/// ```
+///
+/// # Using it
+///
+/// 1. [`Plugin::audio_ports`](crate::Plugin::audio_ports) finds the ports whose type is
+///    [`PortType::Surround`](crate::PortType::Surround); the channel count is there.
+/// 2. [`is_channel_mask_supported`](Self::is_channel_mask_supported) asks whether the plugin takes
+///    a set of channels, which an app does before it builds a track for the plugin.
+/// 3. [`channel_map`](Self::channel_map) fills a buffer with the ids of one port's channels.
+///
+/// surround.h states no `!active` rule for these calls. To change a port's channels, use
+/// [`Plugin::configurable_audio_ports`](crate::Plugin::configurable_audio_ports) with
+/// [`PortDetails::Surround`](crate::PortDetails::Surround), which takes a channel map.
+///
+/// # What the host must do
+///
+/// A plugin tells the host its channel map changed with `clap_host_surround::changed`. The app
+/// offers it with [`Host::with_extensions`](crate::Host::with_extensions) and
+/// [`HostExtensions::SURROUND`](crate::HostExtensions::SURROUND); the plugin is deactivated when it
+/// calls. The app's duty is to read the channel maps again when
+/// [`Notices::changed`](crate::Notices::changed) holds
+/// [`Changed::SURROUND`](crate::Changed::SURROUND), and [deactivate](crate::Plugin::deactivate) and
+/// activate the plugin if it uses the new layout.
 #[derive(Debug)]
 pub struct PluginSurround<'a, C> {
     view: View<'a, clap_plugin_surround>,
@@ -296,12 +376,30 @@ impl<C: Main> PluginSurround<'_, C> {
 
     /// Whether the plugin supports a set of surround channels (`[main-thread]`).
     ///
-    /// A mask has no order: it says which channels, and [`channel_map`](Self::channel_map) says in which
-    /// order a port stores them.
+    /// A mask has no order: it says which channels, and [`channel_map`](Self::channel_map) says in
+    /// which order a port stores them.
     ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`] when the plugin has no `is_channel_mask_supported`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::ChannelMask;
+    ///
+    /// let surround = plugin.surround().ok_or("no surround")?;
+    /// assert!(!surround.is_channel_mask_supported(ChannelMask::LFE)?);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn is_channel_mask_supported(&self, mask: ChannelMask) -> Result<bool, Error> {
         let f = self.view.ext().is_channel_mask_supported.ok_or_else(|| {
             Error::new(
@@ -314,37 +412,28 @@ impl<C: Main> PluginSurround<'_, C> {
         Ok(unsafe { f(self.view.plugin(), mask.bits()) })
     }
 
-    /// Stores the surround identifier of each channel of a port into `out` and returns how many it stored
-    /// (`[main-thread]`, in any state: surround.h states no `!active` rule); the identifiers are
-    /// [`SurroundChannel`] ids, and [`arrangement`](crate::speaker_arrangement) reads them.
+    /// Stores the speaker of each channel of a port into `out`, and returns how many it stored.
     ///
-    /// The port's channel count comes from the plugin's own `audio-ports` extension.
+    /// The bytes are [`SurroundChannel`] ids, in the port's channel order, and
+    /// [`speaker_arrangement`] reads them. The port's channel count
+    /// comes from the plugin's own `audio-ports` extension. This is `[main-thread]`, in any state:
+    /// surround.h states no `!active` rule.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin's `get_channel_map`, when `out` is smaller than
-    /// the port's channel count (surround.h: "channel_map_capacity must be greater or equal to the channel
-    /// count of the given port"); [`ErrorKind::Unsupported`] when the plugin has no `audio-ports` to say how
-    /// many channels the port has; [`ErrorKind::Refused`] when the plugin's `audio-ports` has no such port;
-    /// [`ErrorKind::Malformed`] when it has no `get_channel_map`, says it stored more than `out` holds, or
-    /// stores a count that is not the port's channel count (storing nothing for a port with channels is
-    /// one).
+    /// - [`ErrorKind::InvalidInput`], without calling the plugin's `get_channel_map`, when `out` is
+    ///   smaller than the port's channel count (surround.h: "channel_map_capacity must be greater
+    ///   or equal to the channel count of the given port").
+    /// - [`ErrorKind::Unsupported`] when the plugin has no `audio-ports` to say how many channels
+    ///   the port has.
+    /// - [`ErrorKind::Refused`] when the plugin's `audio-ports` has no such port.
+    /// - [`ErrorKind::Malformed`] when it has no `get_channel_map`, says it stored more than `out`
+    ///   holds, or stores a count that is not the port's channel count (storing nothing for a port
+    ///   with channels is one).
     ///
     /// # Examples
     ///
-    /// ```no_run
-    /// use tutti_clap::Direction;
-    /// use tutti_clap::{Inactive, Plugin};
-    ///
-    /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
-    /// if let Some(surround) = plugin.surround() {
-    ///     let mut map = [0u8; 32];
-    ///     let stored = surround.channel_map(Direction::Input, 0, &mut map)?;
-    ///     println!("{:?}", &map[..stored]);
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// See [`PluginSurround`] for an example.
     pub fn channel_map(
         &self,
         direction: Direction,

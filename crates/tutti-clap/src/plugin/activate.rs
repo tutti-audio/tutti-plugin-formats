@@ -22,8 +22,8 @@ use tutti_rt_scope::ControlDrop;
 use tutti_units::Samples;
 use tutti_units::{Losses, SampleRate};
 
-/// What an activation needs besides the plugin's own `activate`, prepared on the main thread: the ports the
-/// plugin declared, the scratch `process` runs in, and what the activation will be.
+/// What an activation needs besides the plugin's own `activate`, prepared on the main thread: the
+/// ports the plugin declared, the scratch `process` runs in, and what the activation will be.
 pub(crate) struct Ready {
     layout: PortLayout,
     scratch: Scratch,
@@ -54,34 +54,38 @@ pub(super) fn frame_counts(
 }
 
 impl Plugin<Inactive> {
-    /// Activates the plugin (`[main-thread & !active]`), and splits it into the main-thread
-    /// [`Plugin<Active>`] and the [`Processor`] that takes the audio-thread role.
+    /// Gets the plugin ready to process audio at a sample rate and a largest block.
     ///
-    /// `min_frames` and `max_frames` are the smallest and largest block `process` will be given, both in
-    /// `1..=i32::MAX` (plugin.h:61-67), `min_frames <= max_frames`. `events` is the most input events, and
-    /// raw-event bytes, one `process` takes: the C event structs the plugin reads are built into scratch
-    /// reserved here, so the audio thread allocates nothing.
+    /// It returns the main thread's [`Plugin<Active>`] and the audio thread's [`Processor`]. This
+    /// calls CLAP's `activate` (`[main-thread & !active]`).
     ///
-    /// The plugin's audio ports are read here, and every `process` is checked against them.
-    ///
-    /// `F` is the widest block the activation takes: `f32` blocks are always legal, and `f64` ones in an
-    /// `activate::<f64>`, which needs `CLAP_AUDIO_PORT_SUPPORTS_64BITS` on every *active* port
-    /// ([`ErrorKind::Unsupported`] otherwise).
+    /// - `min_frames` and `max_frames` are the smallest and largest block `process` will be given,
+    ///   both in `1..=i32::MAX` (plugin.h:61-67), with `min_frames <= max_frames`.
+    /// - `events` is the most input events, and raw-event bytes, one `process` takes. The C event
+    ///   structs the plugin reads are built in memory reserved here, so the audio thread allocates
+    ///   nothing.
+    /// - The plugin's audio ports are read here, and every `process` is checked against them.
+    /// - `F` is the widest sample type the activation takes. `f32` blocks are always legal. `f64`
+    ///   ones need `activate::<f64>`, and `CLAP_AUDIO_PORT_SUPPORTS_64BITS` on every *active* port.
     ///
     /// # Errors
     ///
-    /// Gives the plugin back, still inactive, in a `Failed<Inactive>`: [`ErrorKind::InvalidInput`] for a
-    /// frame count outside the range (or buffers that need more memory than there is),
-    /// [`ErrorKind::Refused`] when the plugin's `activate` returns false, [`ErrorKind::Malformed`] when its
-    /// ports cannot be read or one declares more channels than a buffer holds.
+    /// Returns the plugin, still inactive, in a `Failed<Inactive>`:
     ///
-    /// `Failed` is `!Send` (it holds the plugin). It converts into [`Error`] (`?` does it), dropping the
-    /// plugin; [`into_inner`](Failed::into_inner) keeps the plugin and [`into_parts`](Failed::into_parts) keeps
-    /// both.
+    /// - [`ErrorKind::InvalidInput`] if a frame count is outside the range, or the buffers need
+    ///   more memory than there is;
+    /// - [`ErrorKind::Refused`] if the plugin's `activate` returns false;
+    /// - [`ErrorKind::Malformed`] if its ports cannot be read, or one declares more channels than a
+    ///   buffer has;
+    /// - [`ErrorKind::Unsupported`] if `F` is `f64` and an active port takes 32-bit audio only.
+    ///
+    /// `Failed` is `!Send` (it has the plugin). It converts into [`Error`] (`?` does it), dropping
+    /// the plugin. [`into_inner`](Failed::into_inner) keeps the plugin and
+    /// [`into_parts`](Failed::into_parts) keeps both.
     ///
     /// # Examples
     ///
-    /// A refused activation gives the inactive plugin back, so the app can try again:
+    /// A refused activation returns the inactive plugin, so you can try again:
     ///
     /// ```
     /// use tutti_clap::EventCapacity;
@@ -99,6 +103,7 @@ impl Plugin<Inactive> {
     ///         .activate::<f32>(rate, Samples::new(1), max, EventCapacity::new(64, 4096))
     ///         .map_err(|refused| refused.into_inner()) // still inactive: retry with other arguments
     /// }
+    ///
     /// # let _ = activate_at;
     /// ```
     pub fn activate<F: Float>(
@@ -131,8 +136,8 @@ impl Plugin<Inactive> {
 }
 
 impl Inner {
-    /// Reads the ports and reserves everything `process` needs, before the plugin is activated, so a
-    /// failure leaves it inactive.
+    /// Reads the ports and reserves everything `process` needs, before the plugin is activated, so
+    /// a failure leaves it inactive.
     pub(super) fn prepare(
         &self,
         width: FloatWidth,

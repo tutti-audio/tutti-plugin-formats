@@ -19,13 +19,13 @@ use crate::plugin::RawInterface;
 use crate::search::{Os, join_in, stem_in};
 use crate::version::Version;
 
-/// The slot of each library path ever opened. The table's lock is held only to find or make a slot; a
-/// plugin's `init` and `deinit` run under the slot's own lock, so one library's entry points never block
-/// another's. A slot leaves the table when its last `Entry` has run `deinit`.
+/// The slot of each library path ever opened. The table's lock is taken only to find or make a
+/// slot; a plugin's `init` and `deinit` run under the slot's own lock, so one library's entry
+/// points never block another's. A slot leaves the table when its last `Entry` has run `deinit`.
 static TABLE: Mutex<BTreeMap<PathBuf, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 
-/// One library path: `init` ran once for `data`, and runs again only after `deinit`. Its lock serialises
-/// `init` and `deinit` for the path.
+/// One library path: `init` ran once for `data`, and runs again only after `deinit`. Its lock
+/// serialises `init` and `deinit` for the path.
 #[derive(Debug)]
 struct PathSlot {
     state: Mutex<SlotState>,
@@ -51,15 +51,15 @@ unsafe impl Send for EntryData {}
 // SAFETY: as above; the struct is read-only after it is made.
 unsafe impl Sync for EntryData {}
 
-/// A loaded CLAP library. Cloning shares it; it stays loaded while a clone or a plugin made from it lives.
+/// A loaded plugin library: one `.clap` file.
 ///
-/// It is `Send + Sync`: `get_factory` is `[thread-safe]`, and `init` and `deinit` run under a lock.
-///
-/// CLAP asks a host to call `init` and `deinit` once each, in matched pairs: the binding keeps one entry per
-/// library file (by canonical path, process-wide), calls `init` when the first `Entry` is opened and `deinit`
-/// when the last `Entry` and the last plugin made from it are gone.
+/// [`open`](Self::open) loads it, and [`plugin_factory`](Self::plugin_factory) finds the plugins
+/// inside. Cloning shares it, and it stays loaded while a clone or a plugin made from it lives. It
+/// is `Send + Sync`.
 ///
 /// # Examples
+///
+/// Count the plugins in a file:
 ///
 /// ```no_run
 /// use tutti_clap::Entry;
@@ -67,8 +67,23 @@ unsafe impl Sync for EntryData {}
 /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
 /// let factory = entry.plugin_factory().expect("a plugin library has a plugin factory");
 /// println!("{} plugins", factory.descriptors().len());
+///
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
+///
+/// # Specification
+///
+/// CLAP asks a host to call `init` and `deinit` once each, in matched pairs. The binding keeps one
+/// entry per library file (by canonical path, process-wide), calls `init` when the first `Entry` is
+/// opened and `deinit` when the last `Entry` and the last plugin made from it are gone.
+/// `get_factory` is `[thread-safe]`, and `init` and `deinit` run under a lock.
+///
+/// On macOS the path may be a `.clap` bundle directory; elsewhere it is the library file.
+///
+/// A library is native code: opening one trusts it to follow CLAP (see [Safety](crate#safety)).
+/// Besides the [plugins](Self::plugin_factory), it may offer
+/// [presets](Self::preset_discovery_factory). Once the last `Entry` and plugin are gone, the
+/// library is unloaded.
 #[derive(Debug)]
 pub struct Entry {
     data: Arc<EntryData>,
@@ -92,13 +107,17 @@ fn io_error(
     Error::with_source(kind, "open the library", reason, source)
 }
 
-/// The file the OS loader opens for a plugin path (`entry.h:93`: "the path to the DSO (Linux, Windows), or the
-/// bundle (macOS)"): [`module_binary_for`] for [`Os::current`].
+/// Returns the file that holds a plugin's code, for the path of a `.clap` plugin.
 ///
-/// A macOS `.clap` directory is a bundle: its binary is in `Contents/MacOS`, named by the `CFBundleExecutable`
-/// of its `Contents/Info.plist`, so on macOS this **reads that file**. A path that is not a directory, and a
-/// path on any other OS, is the library itself. A fingerprint of a plugin stats this file, the one
-/// [`Entry::open`] loads.
+/// This is [`module_binary_for`] for [`Os::current`]. It is the file [`Entry::open`] loads, so it
+/// is the one to check for changes when you cache what a plugin says.
+///
+/// # Platform-specific behavior
+///
+/// A macOS `.clap` directory is a *bundle* (a folder that acts as one file). Its binary is in
+/// `Contents/MacOS`, named by the `CFBundleExecutable` of its `Contents/Info.plist`, so on macOS
+/// this **reads that file**. A path that is not a directory, and a path on any other system, is the
+/// library itself (`entry.h:93`: "the path to the DSO (Linux, Windows), or the bundle (macOS)").
 ///
 /// # Examples
 ///
@@ -122,12 +141,14 @@ pub fn module_binary(path: impl AsRef<Path>) -> PathBuf {
     }
 }
 
-/// [`module_binary`] for `os`, from explicit values: a pure function, so every OS's table is testable on any
-/// host.
+/// Returns what [`module_binary`] would on system `os`, from values you give.
 ///
-/// On [`Os::MacOs`] `path` is a bundle directory and the answer is `Contents/MacOS/<executable>`, where
-/// `executable` is the bundle's `CFBundleExecutable`, or the bundle's stem when it is `None` (a missing or
-/// binary `Info.plist`, or one that names none). Elsewhere the path is the library and is returned as it is.
+/// It reads nothing, so every system's rule can be tried on any system.
+///
+/// On [`Os::MacOs`] `path` is a bundle directory and the answer is `Contents/MacOS/<executable>`,
+/// where `executable` is the bundle's `CFBundleExecutable`, or the bundle's stem when it is `None`
+/// (a missing or binary `Info.plist`, or one that names none). Elsewhere the path is the library
+/// and is returned as it is.
 ///
 /// # Examples
 ///
@@ -160,9 +181,9 @@ pub fn module_binary_for(os: Os, path: impl AsRef<Path>, executable: Option<&str
     }
 }
 
-/// The `CFBundleExecutable` string of an XML `Info.plist`: the `<string>` that follows that `<key>`. `None`
-/// for a plist that has none (or is not XML), and for a name that is empty or holds a path separator, which
-/// cannot name a file of `Contents/MacOS`.
+/// The `CFBundleExecutable` string of an XML `Info.plist`: the `<string>` that follows that
+/// `<key>`. `None` for a plist that has none (or is not XML), and for a name that is empty or holds
+/// a path separator, which cannot name a file of `Contents/MacOS`.
 fn bundle_executable(plist: &str) -> Option<String> {
     let after_key = plist.split_once("<key>CFBundleExecutable</key>")?.1;
     let value = after_key
@@ -180,9 +201,9 @@ fn bundle_executable(plist: &str) -> Option<String> {
     (!name.is_empty() && !name.contains(['/', '\\', '\0'])).then_some(name)
 }
 
-/// Drops `path`'s slot from `table` once `slot` (the last `Entry`'s handle) and the table are its only
-/// holders. A caller that opens the path takes its handle under the table's lock, so a count of two is exact:
-/// nobody else holds the slot or can get it.
+/// Drops `path`'s slot from `table` once `slot` (the last `Entry`'s handle) and the table are its
+/// only holders. A caller that opens the path takes its handle under the table's lock, so a count
+/// of two is exact: nobody else holds the slot or can get it.
 fn release_slot(
     table: &Mutex<BTreeMap<PathBuf, Arc<PathSlot>>>,
     path: &Path,
@@ -195,24 +216,41 @@ fn release_slot(
 }
 
 impl Entry {
-    /// Loads the library at `path` and initializes it, or shares the entry already loaded from the same
-    /// file.
+    /// Loads the library at `path` and initializes it, or shares the entry already loaded from the
+    /// same file.
     ///
-    /// The plugin's `init` receives `path` as given, made absolute (`std::path::absolute`: a symlink is not
-    /// followed and Windows gets no `\\?\` prefix); [`Entry::path`] is the canonical path the entry is shared by.
+    /// The plugin's `init` receives `path` as given, made absolute (`std::path::absolute`: a
+    /// symlink is not followed and Windows gets no `\\?\` prefix). [`Entry::path`] is the canonical
+    /// path the entry is shared by.
     ///
-    /// The library's `clap_version` must be compatible, and its `init` must return true. When it does not,
-    /// the binding calls nothing else in the library (`deinit` included, entry.h:87-89).
+    /// The library's `clap_version` must be compatible, and its `init` must return true. When it
+    /// does not, the binding calls nothing else in the library (`deinit` included, entry.h:87-89).
+    ///
+    /// Loading runs the library's code; see [Safety](crate#safety).
     ///
     /// # Errors
     ///
     /// The text of each ends with `path`.
     ///
-    /// [`ErrorKind::Io`] when the path does not exist or the library cannot be loaded,
-    /// [`ErrorKind::NotFound`] when it has no `clap_entry` symbol, [`ErrorKind::Malformed`] when `clap_entry`
-    /// is null or lacks `init`, `deinit` or `get_factory`, [`ErrorKind::Incompatible`] when its version is not
-    /// compatible ([`Error::clap_version`] has it), [`ErrorKind::Refused`] when `init` returns false,
-    /// [`ErrorKind::InvalidInput`] when the path is not UTF-8 or holds a NUL.
+    /// - [`ErrorKind::Io`] if the path does not exist or the library cannot be loaded.
+    /// - [`ErrorKind::NotFound`] if it has no `clap_entry` symbol.
+    /// - [`ErrorKind::Malformed`] if `clap_entry` is null or lacks `init`, `deinit` or
+    ///   `get_factory`.
+    /// - [`ErrorKind::Incompatible`] if its version is not compatible ([`Error::clap_version`] has
+    ///   it).
+    /// - [`ErrorKind::Refused`] if `init` returns false.
+    /// - [`ErrorKind::InvalidInput`] if the path is not UTF-8 or has a NUL.
+    ///
+    /// # Examples
+    ///
+    /// A file that is not there:
+    ///
+    /// ```
+    /// use tutti_clap::{Entry, ErrorKind};
+    ///
+    /// let error = Entry::open("/no/such/library.clap").unwrap_err();
+    /// assert_eq!(error.kind(), ErrorKind::Io);
+    /// ```
     pub fn open(path: impl AsRef<Path>) -> Result<Entry, Error> {
         let path = path.as_ref();
         Self::open_file(path).map_err(|error| error.naming(path))
@@ -312,29 +350,33 @@ impl Entry {
         Ok(Entry { data, slot })
     }
 
-    /// The path the library was opened from, resolved to its canonical form.
+    /// Returns the path the library was opened from, in its canonical form.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.data.path
     }
 
-    /// The CLAP version the library implements.
+    /// Returns the CLAP version the library implements.
     #[must_use]
     pub fn clap_version(&self) -> Version {
         self.data.version
     }
 
-    /// The library's plugin factory, `None` when it has none. `get_factory` is `[thread-safe]`.
+    /// Returns the library's plugin factory, or `None` if it has none.
+    ///
+    /// A *factory* lists plugins and makes them. `get_factory` is `[thread-safe]`.
     #[must_use]
     pub fn plugin_factory(&self) -> Option<PluginFactory<'_>> {
         let raw = self.raw_factory(CLAP_PLUGIN_FACTORY_ID)?;
         Some(PluginFactory::new(self, raw.non_null().cast()))
     }
 
-    /// The library's preset discovery factory, `None` when it has none. `get_factory` is `[thread-safe]`.
+    /// Returns the library's preset discovery factory, or `None` if it has none.
     ///
-    /// Asks for `CLAP_PRESET_DISCOVERY_FACTORY_ID`, then for its `_COMPAT` id (the draft id the header says
-    /// is "100% compatible").
+    /// It finds *presets* (stored sounds). `get_factory` is `[thread-safe]`.
+    ///
+    /// Asks for `CLAP_PRESET_DISCOVERY_FACTORY_ID`, then for its `_COMPAT` id (the draft id the
+    /// header says is "100% compatible").
     #[must_use]
     pub fn preset_discovery_factory(&self) -> Option<PresetDiscoveryFactory<'_>> {
         let raw = self
@@ -343,17 +385,30 @@ impl Entry {
         Some(PresetDiscoveryFactory::new(self, raw.non_null().cast()))
     }
 
-    /// What `get_factory` gives for `id`, for a factory this crate does not know: the pointer to the
-    /// library's factory struct, `None` when it has none. The function is safe; **using the pointer is the
-    /// caller's `unsafe`**:
+    /// Returns the pointer to a factory this crate does not know.
     ///
-    /// - cast it to the C type the id names (`clap_plugin_factory` for `CLAP_PLUGIN_FACTORY_ID`, ...), and
-    ///   call its functions on the thread its header allows;
-    /// - the [`RawInterface`] borrows this `Entry`, and the pointer is valid while the library stays loaded,
-    ///   which is while this `Entry` (or a clone, or a plugin made from it) lives: do not keep a copy of the
-    ///   pointer past that.
+    /// This is what `get_factory` gives for `id`: the library's factory struct, or `None` if it has
+    /// none. `get_factory` is `[thread-safe]`.
     ///
-    /// `get_factory` is `[thread-safe]`.
+    /// The function is safe; **using the pointer is your `unsafe`**:
+    ///
+    /// - cast it to the C type the id names (`clap_plugin_factory` for `CLAP_PLUGIN_FACTORY_ID`,
+    ///   ...), and call its functions on the thread its header allows;
+    /// - the [`RawInterface`] borrows this `Entry`, and the pointer is valid while the library
+    ///   stays loaded, which is while this `Entry` (or a clone, or a plugin made from it) lives: do
+    ///   not keep a copy of the pointer past that.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_clap::Entry;
+    ///
+    /// let entry = Entry::open("/usr/lib/clap/example.clap")?;
+    /// let vendor = entry.raw_factory(c"com.example.vendor-factory/1");
+    /// println!("has the vendor factory: {}", vendor.is_some());
+    ///
+    /// # Ok::<(), tutti_clap::Error>(())
+    /// ```
     #[must_use]
     pub fn raw_factory(&self, id: &CStr) -> Option<RawInterface<'_>> {
         // SAFETY: the entry is live and `get_factory` was checked present in `open`.

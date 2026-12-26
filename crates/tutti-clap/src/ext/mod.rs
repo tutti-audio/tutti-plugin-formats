@@ -93,8 +93,8 @@ pub(crate) mod webview;
 /// The most items of one list the binding reads, whatever count a plugin gives.
 pub(crate) const MAX_ITEMS: u32 = 1 << 20;
 
-/// The indices of a list the plugin counted: one for each item, or, for a count above [`MAX_ITEMS`], one error
-/// in their place.
+/// The indices of a list the plugin counted: one for each item, or, for a count above
+/// [`MAX_ITEMS`], one error in their place.
 #[derive(Debug, Clone)]
 pub(crate) struct Indices {
     next: u32,
@@ -140,8 +140,8 @@ impl Iterator for Indices {
 
 impl ExactSizeIterator for Indices {}
 
-/// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the named
-/// iterators (`PluginParams::iter` and its siblings).
+/// The position of an index-ordered walk over `len` items of a view `V`: the shared core of the
+/// named iterators (`PluginParams::iter` and its siblings).
 pub(crate) struct Walk<'v, V> {
     view: &'v V,
     indices: Indices,
@@ -188,7 +188,8 @@ impl<'v, V> Walk<'v, V> {
 /// `'a` is the `&mut` borrow of the plugin: the view is the only way to call the plugin meanwhile.
 ///
 /// A view is `!Send` and `!Sync`: its methods carry CLAP's thread annotations (`[main-thread]` or
-/// `[audio-thread]`), which hold only while the view stays on the thread of the handle it came from.
+/// `[audio-thread]`), which hold only while the view stays on the thread of the handle it came
+/// from.
 pub(crate) struct View<'a, E> {
     plugin: PluginPtr,
     ext: &'a E,
@@ -243,8 +244,8 @@ unsafe impl<E> Send for Vtable<E> {}
 unsafe impl<E> Sync for Vtable<E> {}
 
 impl<E> Vtable<E> {
-    /// Asks for the first of `ids` the plugin knows: the stable id, then the `_COMPAT` id where the header
-    /// defines one (the ABI is the same). After `init` only.
+    /// Asks for the first of `ids` the plugin knows: the stable id, then the `_COMPAT` id where the
+    /// header defines one (the ABI is the same). After `init` only.
     pub(crate) fn lookup(plugin: PluginPtr, ids: &[&CStr]) -> Self {
         let Some(get) = plugin.get().get_extension else {
             return Self(None);
@@ -270,8 +271,8 @@ impl<E> Vtable<E> {
     }
 }
 
-/// The extensions a value read or a block asks for, looked up once, after `init`: a plugin's extensions are
-/// its for as long as it lives.
+/// The extensions a value read or a block asks for, looked up once, after `init`: a plugin's
+/// extensions are its for as long as it lives.
 #[derive(Clone, Copy)]
 pub(crate) struct Extensions {
     pub(crate) params: Vtable<clap_plugin_params>,
@@ -287,7 +288,8 @@ impl Extensions {
     }
 }
 
-/// A fixed-size name field, read bounded by its size up to the first NUL; `None` when it is not UTF-8.
+/// A fixed-size name field, read bounded by its size up to the first NUL; `None` when it is not
+/// UTF-8.
 pub(crate) fn field(raw: &[c_char]) -> Option<String> {
     let bytes: Vec<u8> = raw
         .iter()
@@ -297,7 +299,8 @@ pub(crate) fn field(raw: &[c_char]) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Writes `text` into a fixed-size name field with its NUL; `false` when it does not fit or holds a NUL.
+/// Writes `text` into a fixed-size name field with its NUL; `false` when it does not fit or holds a
+/// NUL.
 pub(crate) fn write_field(out: &mut [c_char], text: &str) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() >= out.len() || bytes.contains(&0) {

@@ -33,10 +33,10 @@ unsafe impl Sync for PoolInner {}
 unsafe impl Send for PoolInner {}
 
 /// The scratch memory a [`Host`](crate::Host) lends its plugins: a fixed number of slots of a fixed
-/// size, never reallocated, so no pointer a plugin holds for a call dangles. Cloning shares the pool.
+/// size, never reallocated, so no pointer a plugin holds for a call dangles. Cloning shares the
+/// pool.
 ///
-/// It is `Send + Sync`: clones share one pool that any thread may take a slot from. The module page says how
-/// the app offers one and how big to make it.
+/// It is `Send + Sync`: clones share one pool that any thread may take a slot from.
 ///
 /// # Examples
 ///
@@ -48,6 +48,51 @@ unsafe impl Send for PoolInner {}
 /// assert!(ScratchPool::new(0, 4).is_err());
 /// # Ok::<(), tutti_clap::Error>(())
 /// ```
+///
+/// # Using it
+///
+/// A plugin that needs a large work buffer inside `process` (an FFT, a convolution block) would
+/// otherwise keep one per instance. With `clap.scratch-memory/1` (a draft) it asks the host once,
+/// when it is activated, for the size it may need, and in each call it borrows that much memory
+/// that every plugin of the host shares.
+///
+/// Offer the pool with [`Host::with_scratch`](crate::Host::with_scratch); the extension is then
+/// offered to every plugin made with that host. There is no
+/// [`HostExtensions`](crate::HostExtensions) flag and no event to read: the binding answers the
+/// plugin's `reserve` and `access` itself. Size the pool for the largest request a plugin may make
+/// (`bytes`, which a larger `reserve` is refused for) and the most threads that are inside a plugin
+/// call at once (`slots`: the audio thread, plus a thread-pool task for each worker). A `reserve`
+/// above the pool's size is answered false, and the plugin decides what it does without the memory.
+///
+/// ```no_run
+/// use tutti_clap::ScratchPool;
+/// use tutti_clap::Host;
+/// use tutti_clap::tutti_rt_main_thread::MainThreadMarker;
+///
+/// // One mebibyte of scratch for the audio thread and three thread-pool workers.
+/// fn host(main: MainThreadMarker) -> Result<Host, tutti_clap::Error> {
+///     let pool = ScratchPool::new(1 << 20, 4)?;
+///     Ok(Host::new(main, "demo", "1")?.with_scratch(pool))
+/// }
+/// # let _ = host;
+/// ```
+///
+/// # What a plugin gets
+///
+/// There is no plugin-side view: the reservation belongs to the plugin's `activate`.
+///
+/// - `reserve` (`[main-thread & being-activated]`, so inside `activate`, or a background
+///   activation's run) answers true for a request within the pool's size and false above it. The
+///   last call invalidates the ones before, a refused one included, and deactivating releases the
+///   request. The `max_concurrency_hint` is not used: the pool's slot count is the app's.
+/// - `access` (`[audio-thread]`) gives the calling thread a slot for the length of the plugin's
+///   call (one `process`, or one thread-pool task): a slot is claimed with an atomic and released
+///   when the call returns, with no allocation and no lock. A thread past the slot count, one
+///   outside such a call, and a plugin that reserved nothing get null, which CLAP allows
+///   (scratch-memory.h).
+///
+/// The memory is zeroed once when the pool is made; whatever a call leaves in it, the next may
+/// find.
 #[derive(Clone)]
 pub struct ScratchPool {
     inner: Arc<PoolInner>,
@@ -63,12 +108,17 @@ impl std::fmt::Debug for ScratchPool {
 }
 
 impl ScratchPool {
-    /// A pool of `slots` slots of `bytes` bytes each; `bytes` is also the most `reserve` answers true for.
+    /// A pool of `slots` slots of `bytes` bytes each; `bytes` is also the most `reserve` answers
+    /// true for.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when `bytes` is 0 or above `u32::MAX` (CLAP's `reserve` takes a `u32`),
-    /// `slots` is 0, or the memory cannot be allocated.
+    /// [`ErrorKind::InvalidInput`] when `bytes` is 0 or above `u32::MAX` (CLAP's `reserve` takes a
+    /// `u32`), `slots` is 0, or the memory cannot be allocated.
+    ///
+    /// # Examples
+    ///
+    /// See [`ScratchPool`] for an example.
     pub fn new(bytes: usize, slots: usize) -> Result<ScratchPool, Error> {
         let invalid =
             |what: &str| Error::new(ErrorKind::InvalidInput, "create a scratch pool", what);
@@ -167,8 +217,8 @@ impl ScratchReservation {
         &self.pool
     }
 
-    /// Reserves `bytes`, in place of what was reserved before; `false`, with nothing reserved, when they are
-    /// none or past a slot's size.
+    /// Reserves `bytes`, in place of what was reserved before; `false`, with nothing reserved, when
+    /// they are none or past a slot's size.
     pub(crate) fn reserve(&self, bytes: u32) -> bool {
         let fits = bytes != 0 && bytes as usize <= self.pool.bytes();
         self.reserved
@@ -202,10 +252,10 @@ mod tests {
     // loom's cell reports an unordered access.
     unsafe impl Sync for Memory {}
 
-    /// `callers` threads claim, use and release a pool of `slots` slots: no slot has two holders at once, a
-    /// claim finds a slot when one is free, and what the last holder wrote under its claim is visible to the
-    /// next claim of that slot (the release/acquire pair), which loom's cell reports as a data race if it
-    /// is not.
+    /// `callers` threads claim, use and release a pool of `slots` slots: no slot has two holders at
+    /// once, a claim finds a slot when one is free, and what the last holder wrote under its claim
+    /// is visible to the next claim of that slot (the release/acquire pair), which loom's cell
+    /// reports as a data race if it is not.
     fn model(slots: usize, callers: usize) {
         loom::model(move || {
             let pool = ScratchPool::new(16, slots).unwrap();

@@ -1,5 +1,6 @@
-//! A real-time host in two threads:
-//! `cargo run --example clap_realtime_host -- path/to/plugin.clap [plugin id] [restart]`.
+//! Plays a plugin in real time, on two threads.
+//!
+//! Run it with `cargo run --example clap_realtime_host -- path/to/plugin.clap [plugin id] [restart]`.
 //!
 //! The main thread owns the `Plugin<Active>` and polls what the plugin asks of its host; an audio thread
 //! owns the [`Processor`] and runs blocks paced like a device callback would. A parameter change travels from

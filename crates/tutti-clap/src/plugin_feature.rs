@@ -1,4 +1,45 @@
-//! The feature strings of a descriptor (`plugin-features.h`).
+//! Tags a plugin gives itself, such as `instrument` or `reverb`.
+//!
+//! A [`Descriptor`](crate::Descriptor) lists them in `features`. These constants are CLAP's
+//! standard ones (`plugin-features.h`).
+//!
+//! # Examples
+//!
+//! Pick a stereo reverb:
+//!
+//! ```
+//! use tutti_clap::{Descriptor, plugin_feature};
+//!
+//! fn is_stereo_reverb(plugin: &Descriptor) -> bool {
+//!     plugin.has_feature(plugin_feature::REVERB) && plugin.has_feature(plugin_feature::STEREO)
+//! }
+//! # let _ = is_stereo_reverb;
+//! ```
+//!
+//! There are 39 of them. A stereo instrument:
+//!
+//! ```no_run
+//! use tutti_clap::{Descriptor, plugin_feature};
+//!
+//! fn is_stereo_instrument(descriptor: &Descriptor) -> bool {
+//!     descriptor.has_feature(plugin_feature::INSTRUMENT) && descriptor.has_feature(plugin_feature::STEREO)
+//! }
+//! # let _ = is_stereo_instrument;
+//! ```
+//!
+//! A plugin lists feature strings in its descriptor so a host can file it, filter it and decide how
+//! to use it. The constants are CLAP's own spellings, in three groups of the header:
+//!
+//! - the plugin's type: [`INSTRUMENT`], [`AUDIO_EFFECT`], [`NOTE_EFFECT`], [`NOTE_DETECTOR`] and
+//!   [`ANALYZER`];
+//! - sub-categories, from [`SYNTHESIZER`] to [`MASTERING`]: what kind of instrument or effect it
+//!   is;
+//! - audio capabilities: [`MONO`], [`STEREO`], [`SURROUND`] and [`AMBISONIC`].
+//!
+//! A descriptor holds the strings as the plugin wrote them, in its order. A plugin may list any of
+//! them and may list strings of its own, so a host matches the ones it knows and ignores the rest;
+//! the strings compare exactly, in lowercase. The strings are also what a preset's
+//! [`add_feature`](crate::MetadataReceiver::add_feature) takes.
 
 /// The `instrument` feature.
 pub const INSTRUMENT: &str = "instrument";

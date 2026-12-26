@@ -6,7 +6,9 @@ use clap_sys::plugin::clap_plugin_descriptor;
 use std::ffi::{CStr, c_char};
 use std::fmt;
 
-/// A plugin's description (`clap_plugin_descriptor`), an owned copy.
+/// What a plugin says about itself: its id, name, maker and features.
+///
+/// This is CLAP's `clap_plugin_descriptor`, as an owned copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -29,12 +31,18 @@ pub struct Descriptor {
     pub version: Option<String>,
     /// A short description.
     pub description: Option<String>,
-    /// The feature strings; the [`plugin_features`](#plugin-features) consts compare against them.
+    /// The feature strings; the [`plugin_feature`](crate::plugin_feature) consts compare against
+    /// them.
     pub features: Vec<String>,
 }
 
 impl Descriptor {
-    /// Whether the plugin lists the feature `name`, compared exactly.
+    /// Returns `true` if the plugin lists the feature `name`, compared exactly.
+    ///
+    /// A *feature* is a tag such as `instrument` or `reverb`;
+    /// [`plugin_feature`](crate::plugin_feature) names CLAP's.
+    ///
+    /// # Examples
     ///
     /// ```no_run
     /// use tutti_clap::{Entry, plugin_feature};
@@ -46,6 +54,7 @@ impl Descriptor {
     ///     .descriptors()
     ///     .filter_map(Result::ok)
     ///     .filter(|d| d.has_feature(plugin_feature::AUDIO_EFFECT));
+    ///
     /// # let _ = effects;
     /// # Ok(())
     /// # }
@@ -57,7 +66,8 @@ impl Descriptor {
 }
 
 impl fmt::Display for Descriptor {
-    /// `name (id) version`, or `name (id)` when the plugin gave no version: what a host prints first.
+    /// `name (id) version`, or `name (id)` when the plugin gave no version: what a host prints
+    /// first.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.name, self.id)?;
         match &self.version {

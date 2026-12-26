@@ -43,10 +43,11 @@ pub enum ProcessStatus {
     Continue,
     /// The plugin has more to do unless its output is quiet: keep calling until it is.
     ContinueIfNotQuiet,
-    /// The plugin is producing its tail: keep calling until the tail is over (see [`PluginTail`](crate::PluginTail)).
+    /// The plugin is producing its tail: keep calling until the tail is over (see
+    /// [`PluginTail`](crate::PluginTail)).
     Tail,
-    /// The plugin has nothing to do until it gets input: the host may stop calling until there is input, an
-    /// event or a [`Requests::PROCESS`](crate::Requests::PROCESS) notice.
+    /// The plugin has nothing to do until it gets input: the host may stop calling until there is
+    /// input, an event or a [`Requests::PROCESS`](crate::Requests::PROCESS) notice.
     Sleep,
 }
 
@@ -61,19 +62,18 @@ impl fmt::Display for ProcessStatus {
     }
 }
 
-/// One block's arguments: build it with [`new`](Self::new) and the methods below.
+/// The audio, events and timing of one block.
 ///
-/// `F` is the sample type: `f32` fills `data32`, `f64` fills `data64` (in an
-/// [`activate::<f64>`](crate::Plugin::activate) activation). A block carries one buffer per *active* port:
-/// input slot `i` is the `i`-th active input port, output slot `j` the `j`-th active output port. An inactive
-/// port (see [`PluginAudioPortsActivation`](crate::PluginAudioPortsActivation)) gets the binding's own zeros.
+/// Build it with [`new`](Self::new) and the methods below, then give it to
+/// [`Processing::process`](crate::Processing::process).
 ///
-/// `'a` is the borrow of shared data, `'b` the borrow of the mutable slices, and `'c` the lifetime of the
-/// buffers inside them.
+/// `F` is the sample type: `f32` fills CLAP's `data32`, `f64` fills `data64` (in an
+/// [`activate::<f64>`](crate::Plugin::activate) activation).
 ///
 /// # Examples
 ///
-/// A block with one stereo output port, a steady time and a list for the plugin's events:
+/// A block of 64 frames with one stereo output, a sample counter and a list for the plugin's
+/// events:
 ///
 /// ```
 /// use tutti_clap::AudioBufferMut;
@@ -91,7 +91,70 @@ impl fmt::Display for ProcessStatus {
 ///     .out_events(&mut events);
 /// // `Processing::process(block)` is what runs it; the `Debug` form names the frame count.
 /// assert!(format!("{block:?}").contains("64"));
+///
 /// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
+/// ```
+///
+/// # Which ports get a buffer
+///
+/// A block carries one buffer per *active* port: input slot `i` is the `i`-th active input port,
+/// output slot `j` the `j`-th active output port. An inactive port (see
+/// [`PluginAudioPortsActivation`](crate::PluginAudioPortsActivation)) gets the binding's own zeros.
+///
+/// A plugin that declares audio ports refuses a block without them
+/// (`InvalidInput`): a block built with
+/// [`new`](Self::new) alone is for a plugin with none.
+///
+/// `'a` is the borrow of shared data, `'b` the borrow of the mutable slices, and `'c` the lifetime
+/// of the buffers inside them.
+///
+/// # What a block must be
+///
+/// - `frames` is within the `[min, max]` of the activation. Every buffer has exactly `frames`
+///   frames per channel.
+/// - Audio is planar: a port's channels are one plane each, back to back
+///   ([`PlanesMut::new`](tutti_buffers::PlanesMut::new) over one slice and a `ChannelCount`).
+/// - `f32` blocks are always legal; `f64` blocks need an
+///   [`activate::<f64>`](crate::Plugin::activate), which needs `SUPPORTS_64BITS` on every active
+///   port.
+/// - There are at most as many input events as the activation's [`EventCapacity`].
+/// - Steady time is monotonic: a set time may not go backward except after
+///   [`reset`](crate::AudioThread::reset) and at a new activation.
+///
+/// [`Processing::process`](crate::Processing::process) lists under `# Errors` what is refused
+/// before the plugin is called, and returns a [`ProcessStatus`].
+///
+/// A parameter change 16 frames into the block:
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, ParamValue};
+/// use tutti_clap::Process;
+/// use tutti_clap::tutti_events::{Events, Timed};
+/// use tutti_clap::tutti_units::Samples;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// let frames = Samples::new(64);
+/// // One parameter change, 16 frames into the block.
+/// let items = [Timed::new(
+///     Samples::new(16),
+///     Event::from(ParamValue::new(ParamId::new(1), 0.5)),
+/// )];
+/// let events = Events::new(&items, frames).expect("sorted and inside the block");
+/// let block = Process::<f32>::new(frames).in_events(events);
+/// assert_eq!(format!("{block:?}").contains("frames"), true);
+/// ```
+///
+/// # Sample types
+///
+/// A block of `f32` takes `f32` buffers:
+///
+/// ```compile_fail,E0308
+/// use tutti_clap::AudioBufferMut;
+/// use tutti_clap::Process;
+/// use tutti_units::Samples;
+/// fn mixed(out: &mut [AudioBufferMut<'_, f64>]) {
+///     let _ = Process::<f32>::new(Samples::new(64)).audio_outputs(out);
+/// }
 /// ```
 pub struct Process<'a, 'b, 'c, F: Float> {
     pub(crate) frames: Samples,
@@ -113,9 +176,12 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
 }
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
-    /// A block of `frames` frames (`frames_count`) with no audio ports, no events and no transport. A plugin
-    /// that declares audio ports refuses such a block (`InvalidInput`): add the ports with
-    /// [`audio_inputs`](Self::audio_inputs) and [`audio_outputs`](Self::audio_outputs).
+    /// Creates a block of `frames` frames (`frames_count`) with no audio, no events and no
+    /// transport.
+    ///
+    /// A plugin that declares audio ports refuses such a block (`InvalidInput`): add the ports with
+    /// [`audio_inputs`](Self::audio_inputs) and [`audio_outputs`](Self::audio_outputs). See the
+    /// [type's example](Self#examples).
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Self {
@@ -129,50 +195,65 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         }
     }
 
-    /// The steady sample counter at the block's start (unset: -1). A set time must be at least the last
-    /// set time plus that block's frames, except after [`reset`](crate::AudioThread::reset) and at
-    /// a new activation; an unset time is always accepted and leaves the last one as it was.
+    /// Sets the steady sample counter at the block's start (unset: -1).
+    ///
+    /// A set time must be at least the last set time plus that block's frames, except after
+    /// [`reset`](crate::AudioThread::reset) and at a new activation. An unset time is always
+    /// accepted and leaves the last one as it was.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
         self
     }
 
-    /// The transport (unset: null, a free-running host).
+    /// Sets the transport: the tempo and play position (unset: null, a free-running host).
+    ///
+    /// See [`Transport`] for an example.
     #[must_use]
     pub fn transport(mut self, transport: &'a Transport) -> Self {
         self.transport = Some(transport);
         self
     }
 
-    /// One slot per active input port, in port order.
+    /// Sets the input buffers, one per active input port, in port order.
+    ///
+    /// See [`Processing::process`](crate::Processing::process) and the
+    /// [quick start](crate#quick-start) for an example.
     #[must_use]
     pub fn audio_inputs(mut self, inputs: &'a [AudioInput<'c, F>]) -> Self {
         self.inputs = inputs;
         self
     }
 
-    /// One buffer per active output port, in port order.
+    /// Sets the output buffers, one per active output port, in port order.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn audio_outputs(mut self, outputs: &'b mut [AudioBufferMut<'c, F>]) -> Self {
         self.outputs = Some(outputs);
         self
     }
 
-    /// The input events: sorted, each inside the block, and the view made for this block's length. Build it
-    /// with `Events::new(&items, frames)` over a slice of `Timed<Event>`; a view made for another length is
-    /// refused (`InvalidInput`).
+    /// Sets the input events: sorted, each inside the block, in a view made for this block's
+    /// length.
     ///
-    /// On the audio thread the slice is a list allocated once and reused (`clear`, then push below its
-    /// capacity), never a `Vec` made per block: see
-    /// [Building a block's events without allocating](#building-a-blocks-events-without-allocating).
+    /// Build it with `Events::new(&items, frames)` over a slice of `Timed<Event>`. A view made for
+    /// another length is refused (`InvalidInput`).
+    ///
+    /// On the audio thread the slice is a list allocated once and reused (`clear`, then push below
+    /// its capacity), never a `Vec` made per block: see [Building a block's events without
+    /// allocating](crate::Event#building-a-blocks-events-without-allocating), which has an example.
     #[must_use]
     pub fn in_events(mut self, events: Events<'a, Event<'a>>) -> Self {
         self.in_events = Some(events);
         self
     }
 
-    /// Where the plugin's events go (unset: they are refused and counted).
+    /// Sets where the plugin's events go (unset: they are refused and counted).
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn out_events(mut self, events: &'b mut OutEvents) -> Self {
         self.out_events = Some(events);
@@ -201,19 +282,9 @@ struct Stored {
     body: Body,
 }
 
-/// The events a plugin pushes in one block: an owned list and the arena their payloads live in, sized by the
-/// caller so `process` never allocates.
+/// The events a plugin sends during one block.
 ///
-/// The plugin's `try_push` copies each event in. It answers `false`, and the binding counts the event in
-/// [`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost), when the list or the arena is
-/// full, the event is before the last one, its time is at or past the block's frames, or a field is outside
-/// the ranges events.h states (velocity, pan, volume, tuning, vibrato, expression, brightness, pressure,
-/// key, channel, port index, note id). `false` is CLAP's own "the host did not take it".
-///
-/// A plugin's note end ([`EventBody::NoteEnd`]) is the exception to the
-/// time rules: CLAP ignores its time (events.h), so it is taken whatever it says, early, late or past the
-/// block, and stored at the time of the event before it (0 when it is the first), which keeps the list
-/// ordered. Only the list's capacity can refuse it.
+/// It is made once, with room for a fixed number of events, so that `process` never allocates.
 ///
 /// `process` empties the list when it starts, so the events are the last block's: read them with
 /// [`iter`](Self::iter) before the next call. [`clear`](Self::clear) empties it early.
@@ -227,6 +298,7 @@ struct Stored {
 /// // Built once, before the stream: room for 32 events and 1 KiB of SysEx payload.
 /// let mut out = OutEvents::with_capacity(EventCapacity::new(32, 1024));
 /// assert_eq!(out.len(), 0);
+/// assert!(out.is_empty());
 /// // After each `process`, read what the plugin sent (its offsets are inside that block) ...
 /// for event in &out {
 ///     let _ = (event.offset, event.value);
@@ -234,6 +306,21 @@ struct Stored {
 /// // ... the next `process` empties it by itself; `clear` does it early.
 /// out.clear();
 /// ```
+///
+/// # Refused events
+///
+/// The plugin's `try_push` copies each event in. It answers `false`, which in CLAP means "the host
+/// did not take it", and the binding counts the event in
+/// [`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost), when:
+///
+/// - the list, or the space for payloads, is full;
+/// - the event is before the last one, or its time is at or past the block's frames;
+/// - a field is outside the ranges events.h states (velocity, pan, volume, tuning, vibrato,
+///   expression, brightness, pressure, key, channel, port index, note id).
+///
+/// A plugin's note end ([`EventBody::NoteEnd`]) is the exception to the time rules: CLAP ignores
+/// its time (events.h). So it is taken whatever it says, and stored at the time of the event before
+/// it (0 when it is the first), which keeps the list in order. Only a full list refuses it.
 pub struct OutEvents {
     items: Vec<Stored>,
     arena: Vec<u8>,
@@ -242,7 +329,7 @@ pub struct OutEvents {
     frames: u32,
 }
 
-/// The events of an [`OutEvents`]: see [`OutEvents::iter`].
+/// An iterator over the events of an [`OutEvents`], from [`OutEvents::iter`].
 ///
 /// It is `ExactSizeIterator + FusedIterator` and clones.
 ///
@@ -336,12 +423,19 @@ impl fmt::Debug for OutEvents {
 }
 
 impl OutEvents {
-    /// A list of up to `capacity.count` events whose SysEx and raw payloads total up to `capacity.raw_bytes`
-    /// bytes. Allocates here, never in `process`.
+    /// Creates a list for up to `capacity.count` events whose SysEx and raw payloads total up to
+    /// `capacity.raw_bytes` bytes.
+    ///
+    /// It allocates here, never in `process`.
     ///
     /// # Panics
     ///
-    /// When the capacity overflows `isize::MAX` bytes or the allocator fails, as [`Vec::with_capacity`] does.
+    /// Panics if the capacity overflows `isize::MAX` bytes or the allocator fails, as
+    /// [`Vec::with_capacity`] does.
+    ///
+    /// # Examples
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_capacity(capacity: EventCapacity) -> Self {
         let (events, bytes) = (capacity.count, capacity.raw_bytes);
@@ -354,21 +448,23 @@ impl OutEvents {
         }
     }
 
-    /// How many events the plugin pushed and the list holds.
+    /// Returns how many events the list has.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// Whether the list holds no event.
+    /// Returns `true` if the list has no event.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
-    /// The events, each with its offset in the block; the payloads borrow the list's arena.
+    /// Returns the events, each with its offset in the block.
+    ///
+    /// Their payloads borrow the list.
     #[must_use]
     #[inline]
     pub fn iter(&self) -> OutEventsIter<'_> {
@@ -379,6 +475,8 @@ impl OutEvents {
     }
 
     /// Empties the list, keeping its capacity.
+    ///
+    /// See the [type's example](Self#examples).
     #[inline]
     pub fn clear(&mut self) {
         self.items.clear();
@@ -456,9 +554,11 @@ pub(crate) struct Scratch {
     events: InScratch,
     /// The frames one silent channel holds: the activation's largest block.
     frames: usize,
-    /// The zeroed channel every channel of an inactive input points at; empty when no input can be inactive.
+    /// The zeroed channel every channel of an inactive input points at; empty when no input can be
+    /// inactive.
     silent_in: Vec<u64>,
-    /// One channel per channel of each output in `spare`, in port order: what an inactive output is given.
+    /// One channel per channel of each output in `spare`, in port order: what an inactive output is
+    /// given.
     silent_out: Vec<u64>,
     /// Which outputs can be inactive during this activation.
     spare: Vec<bool>,
@@ -485,10 +585,10 @@ fn filled<T: Clone>(n: usize, value: T) -> Result<Vec<T>, TryReserveError> {
 }
 
 impl Scratch {
-    /// Reserves everything one block needs; an allocation that fails (a plugin that declares more channels
-    /// than memory holds) is the error, never an abort. A port can be inactive when it is off now, or, with
-    /// `switchable`, whenever the audio thread says so: each such port gets silent buffers of `frames`
-    /// 64-bit words a channel, which hold either sample width.
+    /// Reserves everything one block needs; an allocation that fails (a plugin that declares more
+    /// channels than memory holds) is the error, never an abort. A port can be inactive when it is
+    /// off now, or, with `switchable`, whenever the audio thread says so: each such port gets
+    /// silent buffers of `frames` 64-bit words a channel, which hold either sample width.
     pub(crate) fn new(
         layout: &PortLayout,
         capacity: EventCapacity,
@@ -669,8 +769,8 @@ fn not_pair() -> Error {
     )
 }
 
-/// Whether a port's buffer lacks the block's frames. A port of no channels has no samples, so its view has no
-/// frame count to check: every safe zero-channel view reads 0 frames.
+/// Whether a port's buffer lacks the block's frames. A port of no channels has no samples, so its
+/// view has no frame count to check: every safe zero-channel view reads 0 frames.
 fn short(channels: ChannelCount, held: Samples, frames: Samples) -> bool {
     channels != ChannelCount::EMPTY && held != frames
 }
@@ -686,8 +786,8 @@ fn pair_of(layout: &PortLayout, input: &PortDecl) -> Option<usize> {
         .position(|o| o.id == input.pair && o.pair == input.id)
 }
 
-/// The sample width an inactive port's zeros are given as, in a block of `block`: 64-bit only to a port that
-/// takes it. A port that does not is inactive, so it is not "used" with the others that
+/// The sample width an inactive port's zeros are given as, in a block of `block`: 64-bit only to a
+/// port that takes it. A port that does not is inactive, so it is not "used" with the others that
 /// `REQUIRES_COMMON_SAMPLE_SIZE` (audio-ports.h:36-39) binds to one size.
 fn silent_width(block: FloatWidth, port: &PortDecl) -> FloatWidth {
     if port.supports_64 {
@@ -697,7 +797,8 @@ fn silent_width(block: FloatWidth, port: &PortDecl) -> FloatWidth {
     }
 }
 
-/// Builds one C buffer over the channel pointers at `offset` of `table`, which points at the whole table.
+/// Builds one C buffer over the channel pointers at `offset` of `table`, which points at the whole
+/// table.
 fn write_buffer(
     width: FloatWidth,
     buffer: &mut clap_audio_buffer,
@@ -769,8 +870,9 @@ pub(crate) fn run_process<F: Float>(
     read_status(status)
 }
 
-/// The block checks that need no buffer: the frames, the number of buffers, the sample width, the steady time
-/// and the input events' length. Answers the steady time to give the plugin, as CLAP's `i64` and as given.
+/// The block checks that need no buffer: the frames, the number of buffers, the sample width, the
+/// steady time and the input events' length. Answers the steady time to give the plugin, as CLAP's
+/// `i64` and as given.
 fn check_block<F: Float>(
     activation: &Activation,
     state: &ActivationState,
@@ -837,8 +939,8 @@ fn outputs<'p, 'c, F: Float>(
 // and fills the channel-pointer table; pass two (`write_buffers`) builds the C buffers from one pointer to
 // that table, so no write to the table comes after a pointer into it was taken.
 impl Scratch {
-    /// Pass one for the outputs: fills their part of the channel-pointer table. The table points into
-    /// `outputs` and `self`, which must not move or be freed until the plugin has returned.
+    /// Pass one for the outputs: fills their part of the channel-pointer table. The table points
+    /// into `outputs` and `self`, which must not move or be freed until the plugin has returned.
     fn fill_outputs<F: Float>(
         &mut self,
         layout: &PortLayout,
@@ -890,8 +992,9 @@ impl Scratch {
         Ok(())
     }
 
-    /// Pass one for the inputs, after the outputs: fills their part of the table and marks the outputs an
-    /// in-place input shares. The table points into `inputs` and `self`, as for the outputs.
+    /// Pass one for the inputs, after the outputs: fills their part of the table and marks the
+    /// outputs an in-place input shares. The table points into `inputs` and `self`, as for the
+    /// outputs.
     fn fill_inputs<F: Float>(
         &mut self,
         layout: &PortLayout,
@@ -949,7 +1052,8 @@ impl Scratch {
         Ok(())
     }
 
-    /// Pass two: builds the C buffers over the table that pass one filled, for the same ports and buffers.
+    /// Pass two: builds the C buffers over the table that pass one filled, for the same ports and
+    /// buffers.
     fn write_buffers<F: Float>(
         &mut self,
         layout: &PortLayout,
@@ -1019,14 +1123,14 @@ impl Scratch {
     }
 }
 
-/// Builds the event lists and the transport and calls the plugin's `process` over the buffers in the scratch,
-/// answering its `clap_process_status`.
+/// Builds the event lists and the transport and calls the plugin's `process` over the buffers in
+/// the scratch, answering its `clap_process_status`.
 ///
 /// # Safety
 ///
-/// The calling thread holds the role and the plugin is processing. The C buffers in the scratch were written
-/// for `process`, whose buffers this does not touch, and what they point at is alive and not otherwise used
-/// until this returns.
+/// The calling thread holds the role and the plugin is processing. The C buffers in the scratch
+/// were written for `process`, whose buffers this does not touch, and what they point at is alive
+/// and not otherwise used until this returns.
 unsafe fn call_plugin<F: Float>(
     activation: &Activation,
     state: &mut ActivationState,

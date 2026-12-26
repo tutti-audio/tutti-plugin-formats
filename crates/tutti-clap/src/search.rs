@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 /// The extension of a CLAP plugin file or bundle, without the dot (`entry.h:30-32`).
 pub const CLAP_FILE_EXTENSION: &str = "clap";
 
-/// The OS whose conventions a search follows: the folders, the `CLAP_PATH` separator, the path separator and
-/// what an absolute path looks like.
+/// An operating system, as far as searching for plugins goes.
+///
+/// It decides the folders, the `CLAP_PATH` separator, the path separator and what an absolute path
+/// looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -19,8 +21,8 @@ pub enum Os {
 }
 
 impl Os {
-    /// The OS this build runs on: [`Os::Windows`] and [`Os::MacOs`] by `target_os`, [`Os::Linux`] for
-    /// every other target.
+    /// The OS this build runs on: [`Os::Windows`] and [`Os::MacOs`] by `target_os`, [`Os::Linux`]
+    /// for every other target.
     #[must_use]
     pub const fn current() -> Os {
         if cfg!(windows) {
@@ -33,24 +35,44 @@ impl Os {
     }
 }
 
-/// The values a search of the standard folders reads: a plain record a test fills in for any OS.
+/// The settings that decide which folders to search for plugins.
 ///
-/// A folder whose variable is `None` is left out, never guessed. A value that is empty or not an absolute path
-/// of [`os`](Self::os) is left out too: a search folder is never relative to the working directory.
+/// Build it from your own process with [`from_process`](Self::from_process), or fill it in by hand
+/// to work out what another system would do. A setting that is `None` is left out, never guessed.
+/// So is a value that is empty or not an absolute path of [`os`](Self::os): a search folder is
+/// never relative to the working directory.
 ///
-/// The record is `#[non_exhaustive]`: it is built with [`default`](Self::default) or
-/// [`from_process`](Self::from_process) and the `with_*` setters, so a variable a later CLAP release adds is
-/// not a breaking change of this crate.
+/// The record is `#[non_exhaustive]`: build it with [`default`](Default::default) or
+/// [`from_process`](Self::from_process) and the `with_*` methods, so that a setting a later CLAP
+/// release adds does not break your code.
 ///
 /// # Examples
 ///
-/// ```
-/// use tutti_clap::{Os, SearchEnv};
+/// What a Windows host would search:
 ///
-/// let env = SearchEnv::default().with_os(Os::Windows).with_local_app_data("C:\\Users\\me\\AppData\\Local");
-/// assert_eq!(env.home, None);
-/// assert!(env.local_app_data.is_some());
 /// ```
+/// use tutti_clap::{Os, SearchEnv, search_paths};
+///
+/// let env = SearchEnv::default()
+///     .with_os(Os::Windows)
+///     .with_local_app_data("C:\\Users\\me\\AppData\\Local")
+///     .with_common_program_files("C:\\Program Files\\Common Files")
+///     .with_clap_path("D:\\plugins");
+/// assert_eq!(env.home, None);
+/// assert_eq!(search_paths(&env).len(), 3);
+/// ```
+///
+/// And a Linux one, which reads the home folder:
+///
+/// ```
+/// use tutti_clap::{Os, SearchEnv, search_paths};
+///
+/// let env = SearchEnv::default().with_os(Os::Linux).with_home("/home/me");
+/// assert!(search_paths(&env).iter().any(|p| p.path.starts_with("/home/me")));
+/// ```
+///
+/// [`search_paths`] is a pure function of these values, so a test can build those of any system on
+/// any system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -81,51 +103,62 @@ impl Default for SearchEnv {
 }
 
 impl SearchEnv {
-    /// With this OS, whose table is used.
+    /// Returns the settings for system `os`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_os(mut self, os: Os) -> Self {
         self.os = os;
         self
     }
 
-    /// With this home folder (`$HOME`).
+    /// Returns the settings with this home folder (`$HOME`).
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
         self.home = Some(home.into());
         self
     }
 
-    /// With this `%LOCALAPPDATA%`.
+    /// Returns the settings with this `%LOCALAPPDATA%`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_local_app_data(mut self, path: impl Into<PathBuf>) -> Self {
         self.local_app_data = Some(path.into());
         self
     }
 
-    /// With this `%COMMONPROGRAMFILES%`.
+    /// Returns the settings with this `%COMMONPROGRAMFILES%`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_common_program_files(mut self, path: impl Into<PathBuf>) -> Self {
         self.common_program_files = Some(path.into());
         self
     }
 
-    /// With this value of `CLAP_PATH`, unsplit.
+    /// Returns the settings with this value of `CLAP_PATH`, unsplit.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn with_clap_path(mut self, value: impl Into<OsString>) -> Self {
         self.clap_path = Some(value.into());
         self
     }
 
-    /// The environment of this process: [`Os::current`].
+    /// Returns the settings of this process, for the system it runs on ([`Os::current`]).
     ///
-    /// The folders come from the OS's own lookup, which holds when a variable is unset or overridden:
+    /// The folders come from the OS's own lookup, which holds when a variable is unset or
+    /// overridden:
     ///
-    /// - `home`: `std::env::home_dir` (Rust 1.100's docs: on Unix `HOME`, then the passwd entry; on Windows
-    ///   `USERPROFILE`, then `GetUserProfileDirectory`; never `HOME` on Windows).
-    /// - `local_app_data` (Windows only, `None` elsewhere): the `FOLDERID_LocalAppData` known folder, else
-    ///   `LOCALAPPDATA`.
-    /// - `common_program_files` (Windows only, `None` elsewhere): the `FOLDERID_ProgramFilesCommon` known folder,
-    ///   else `COMMONPROGRAMFILES`.
+    /// - `home`: `std::env::home_dir` (Rust 1.100's docs: on Unix `HOME`, then the passwd entry; on
+    ///   Windows `USERPROFILE`, then `GetUserProfileDirectory`; never `HOME` on Windows).
+    /// - `local_app_data` (Windows only, `None` elsewhere): the `FOLDERID_LocalAppData` known
+    ///   folder, else `LOCALAPPDATA`.
+    /// - `common_program_files` (Windows only, `None` elsewhere): the `FOLDERID_ProgramFilesCommon`
+    ///   known folder, else `COMMONPROGRAMFILES`.
     /// - `clap_path`: the `CLAP_PATH` environment variable, which the spec names.
     ///
     /// # Examples
@@ -190,15 +223,17 @@ pub enum Origin {
     Global,
 }
 
-/// One folder to search, with where it ranks.
+/// One folder to search, and its place in the list.
+///
+/// [`search_paths`] returns them, the first to search first.
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_clap::{Origin, SearchPath};
 ///
-/// let p = SearchPath::new("/usr/lib/clap", Origin::Global, 1);
-/// assert_eq!(p.index, 1);
+/// let folder = SearchPath::new("/usr/lib/clap", Origin::Global, 1);
+/// assert_eq!(folder.index, 1);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -213,7 +248,9 @@ pub struct SearchPath {
 }
 
 impl SearchPath {
-    /// A search folder.
+    /// Creates a search folder.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn new(path: impl Into<PathBuf>, group: Origin, index: u16) -> SearchPath {
         SearchPath {
@@ -224,10 +261,12 @@ impl SearchPath {
     }
 }
 
-/// The folders to search for CLAP plugins, in the order of the [module docs](#order).
+/// Returns the folders to search for CLAP plugins, the first to search first.
 ///
-/// Each folder is to be searched recursively for files and bundles ending in [`CLAP_FILE_EXTENSION`]
-/// (`entry.h:31-32`). The result is a function of `env` alone: no folder is read.
+///
+/// Each folder is to be searched recursively for files and bundles ending in
+/// [`CLAP_FILE_EXTENSION`] (`entry.h:31-32`). The result is a function of `env` alone: no folder is
+/// read.
 ///
 /// # Examples
 ///
@@ -243,6 +282,54 @@ impl SearchPath {
 /// // Only the variables that are set give a folder; `CLAP_PATH` is split at `;`.
 /// assert_eq!(search_paths(&env).len(), 2);
 /// ```
+///
+/// CLAP puts plugins in these folders (`entry.h:12-32`). A Linux example, with a `CLAP_PATH` of its
+/// own:
+///
+/// ```
+/// use std::path::{Path, PathBuf};
+/// use tutti_clap::{Origin, Os, SearchEnv, search_paths};
+///
+/// let mut env = SearchEnv::default();
+/// env.os = Os::Linux;
+/// env.home = Some(PathBuf::from("/home/ada"));
+/// env.clap_path = Some("/opt/clap:relative".into());
+///
+/// let paths = search_paths(&env);
+/// let found: Vec<_> = paths.iter().map(|p| (p.group, p.path.to_str().unwrap())).collect();
+/// assert_eq!(
+///     found,
+///     [
+///         (Origin::Env, "/opt/clap"),
+///         (Origin::User, "/home/ada/.clap"),
+///         (Origin::Global, "/usr/lib/clap"),
+///     ]
+/// );
+/// ```
+///
+/// # Order
+///
+/// CLAP names the folders but ranks none of them. The list is in this reading, and each entry's
+/// [`index`](SearchPath::index) is its **0-based position in the returned list** (so it counts the
+/// folders that were left out as missing nothing: the list is compact):
+///
+/// 1. every directory of `CLAP_PATH` ([`Origin::Env`]): the app's own setting beats a default;
+/// 2. the user's folder ([`Origin::User`]);
+/// 3. the machine's folder ([`Origin::Global`]).
+///
+/// # `CLAP_PATH`
+///
+/// `entry.h:26-29` asks a host to query it as "a list of directories formatted in the same manner
+/// as the host OS binary search path": entries are separated by `:` on Linux and macOS and by `;`
+/// on Windows. The separator follows [`SearchEnv::os`], not the host the code runs on. The spec is
+/// silent on an empty or a relative entry; both are dropped (an empty entry would stand for the
+/// current directory, and a relative one for a directory that changes with it). A repeated entry is
+/// kept: the list is the environment's, and whoever walks it knows which folders it has seen.
+///
+/// # Paths of an OS
+///
+/// A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for
+/// Windows), not of the host the code runs on, so the table of an OS is the same on every host.
 #[must_use]
 pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
     let os = env.os;
@@ -284,8 +371,8 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
         .collect()
 }
 
-/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/` elsewhere) whatever
-/// host this runs on.
+/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/`
+/// elsewhere) whatever host this runs on.
 pub(crate) fn join_in(os: Os, base: &Path, parts: &[&str]) -> PathBuf {
     let separator = if os == Os::Windows { "\\" } else { "/" };
     let mut text = base.as_os_str().to_os_string();
@@ -302,8 +389,8 @@ pub(crate) fn join_in(os: Os, base: &Path, parts: &[&str]) -> PathBuf {
     PathBuf::from(text)
 }
 
-/// The last component of `path` without its extension, split by `os`'s separators whatever host this runs on:
-/// `Synth` for `/x/Synth.clap` and for `C:\x\Synth.clap` (as Windows).
+/// The last component of `path` without its extension, split by `os`'s separators whatever host
+/// this runs on: `Synth` for `/x/Synth.clap` and for `C:\x\Synth.clap` (as Windows).
 pub(crate) fn stem_in(os: Os, path: &Path) -> Option<String> {
     let text = path.to_str()?;
     let is_separator = |c: char| c == '/' || (os == Os::Windows && c == '\\');
@@ -350,8 +437,9 @@ fn split_at_ascii(text: &OsStr, separator: u8) -> Vec<OsString> {
         .collect()
 }
 
-/// Whether `path` is absolute by `os`'s rules, whatever host this runs on: a leading `/` on Linux and macOS;
-/// on Windows a drive letter, a colon and a separator (`C:\`, `C:/`) or a UNC prefix (`\\`).
+/// Whether `path` is absolute by `os`'s rules, whatever host this runs on: a leading `/` on Linux
+/// and macOS; on Windows a drive letter, a colon and a separator (`C:\`, `C:/`) or a UNC prefix
+/// (`\\`).
 fn is_absolute(os: Os, path: &OsStr) -> bool {
     let text = path.to_string_lossy();
     let bytes = text.as_bytes();
@@ -378,7 +466,8 @@ mod tests {
         }
     }
 
-    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os` gives.
+    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os`
+    /// gives.
     fn rows(paths: &[SearchPath]) -> Vec<(Origin, u16, &str)> {
         paths
             .iter()

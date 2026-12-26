@@ -1,10 +1,11 @@
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_units::Samples;
 
-/// Which channels of a buffer hold one constant value for the whole block (`clap_audio_buffer::constant_mask`).
+/// Which channels of a buffer hold one constant value for the whole block
+/// (`clap_audio_buffer::constant_mask`).
 ///
-/// Channel `c` is constant when bit `c` is set; a buffer has at most 64 channels the mask can name, and a
-/// channel past that is never reported constant.
+/// Channel `c` is constant when bit `c` is set; a buffer has at most 64 channels the mask can name,
+/// and a channel past that is never reported constant.
 ///
 /// # Examples
 ///
@@ -26,20 +27,24 @@ impl ConstantMask {
     /// No channel is constant.
     pub const NONE: Self = Self(0);
 
-    /// The mask of CLAP's bits (bit `c` is channel `c`).
+    /// Creates a mask from CLAP's bits (bit `c` is channel `c`).
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
-    /// CLAP's bits.
+    /// Returns CLAP's bits.
     #[must_use]
     pub const fn bits(self) -> u64 {
         self.0
     }
 
-    /// The mask whose first `channels` channels are constant (every channel the mask can name when
-    /// `channels` is 64 or more).
+    /// Creates a mask whose first `channels` channels are constant.
+    ///
+    /// With `channels` at 64 or more, that is every channel the mask can name. See the
+    /// [type's example](Self#examples).
     #[must_use]
     pub const fn first_n(channels: usize) -> Self {
         if channels >= 64 {
@@ -49,13 +54,17 @@ impl ConstantMask {
         }
     }
 
-    /// Whether channel `channel` holds one constant value; `false` for a channel the mask cannot name.
+    /// Returns `true` if channel `channel` has one constant value.
+    ///
+    /// Returns `false` for a channel the mask cannot name. See the [type's example](Self#examples).
     #[must_use]
     pub const fn is_constant(self, channel: usize) -> bool {
         channel < 64 && self.0 >> channel & 1 == 1
     }
 
-    /// The mask with channel `channel` marked constant; unchanged for a channel the mask cannot name.
+    /// Returns the mask with channel `channel` marked constant.
+    ///
+    /// A channel the mask cannot name leaves it unchanged. See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_constant(self, channel: usize) -> Self {
         if channel < 64 {
@@ -66,7 +75,30 @@ impl ConstantMask {
     }
 }
 
-/// An input port's buffer: its channels, and what CLAP's `clap_audio_buffer` carries beside them.
+/// An input port's buffer.
+///
+/// A *port* is one input of a plugin, with one or more channels. `planes` borrows the samples: one
+/// channel's samples after another's (planar). The other fields are what CLAP's `clap_audio_buffer`
+/// carries beside them.
+///
+/// # Examples
+///
+/// A stereo buffer of 4 frames, with its second channel silent and marked so:
+///
+/// ```
+/// use tutti_clap::{AudioBuffer, ConstantMask};
+/// use tutti_clap::tutti_buffers::{ChannelCount, Planes};
+/// use tutti_clap::tutti_units::Samples;
+///
+/// let data = [1.0f32, 0.5, 0.25, 0.125, 0.0, 0.0, 0.0, 0.0];
+/// let buffer = AudioBuffer::from(Planes::new(&data, ChannelCount::STEREO)?)
+///     .with_constant_mask(ConstantMask::NONE.with_constant(1))
+///     .with_latency(Samples::new(32));
+/// assert!(buffer.constant_mask.is_constant(1));
+/// assert_eq!(buffer.latency, Samples::new(32));
+///
+/// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
+/// ```
 #[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct AudioBuffer<'a, F: Float> {
@@ -80,14 +112,18 @@ pub struct AudioBuffer<'a, F: Float> {
 }
 
 impl<F: Float> AudioBuffer<'_, F> {
-    /// The buffer with the I/O `latency` of its port.
+    /// Sets the I/O latency of the buffer's port.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_latency(mut self, latency: Samples) -> Self {
         self.latency = latency;
         self
     }
 
-    /// The buffer with `constant_mask` as the channels that hold one constant value.
+    /// Sets which channels have one constant value.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_constant_mask(mut self, constant_mask: ConstantMask) -> Self {
         self.constant_mask = constant_mask;
@@ -116,8 +152,27 @@ impl<'a, F: Float> From<Planes<'a, F>> for AudioBuffer<'a, F> {
     }
 }
 
-/// An output port's buffer. After [`process`](crate::Processing::process), `constant_mask` is what
-/// the plugin set.
+/// An output port's buffer.
+///
+/// After [`process`](crate::Processing::process), `constant_mask` is what the plugin set.
+///
+/// # Examples
+///
+/// A stereo output buffer of 4 frames:
+///
+/// ```
+/// use tutti_clap::{AudioBufferMut, ConstantMask};
+/// use tutti_clap::tutti_buffers::{ChannelCount, PlanesMut};
+/// use tutti_clap::tutti_units::Samples;
+///
+/// let mut data = [0.0f32; 2 * 4];
+/// let buffer = AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?)
+///     .with_latency(Samples::new(32));
+/// assert_eq!(buffer.constant_mask, ConstantMask::NONE);
+/// assert_eq!(buffer.latency, Samples::new(32));
+///
+/// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
+/// ```
 #[non_exhaustive]
 pub struct AudioBufferMut<'a, F: Float> {
     /// The channels, one plane each.
@@ -129,14 +184,18 @@ pub struct AudioBufferMut<'a, F: Float> {
 }
 
 impl<F: Float> AudioBufferMut<'_, F> {
-    /// The buffer with the I/O `latency` of its port.
+    /// Sets the I/O latency of the buffer's port.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_latency(mut self, latency: Samples) -> Self {
         self.latency = latency;
         self
     }
 
-    /// The buffer with `constant_mask` as the channels that hold one constant value.
+    /// Sets which channels have one constant value.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_constant_mask(mut self, constant_mask: ConstantMask) -> Self {
         self.constant_mask = constant_mask;
@@ -179,6 +238,7 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
     /// let silent = AudioBufferMut::silent(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
     /// assert_eq!(silent.constant_mask, ConstantMask::first_n(2));
     /// assert_eq!(data, [0.0; 6]);
+    ///
     /// # Ok::<(), tutti_buffers::BufferError>(())
     /// ```
     #[must_use]
@@ -194,13 +254,39 @@ impl<'a, F: Float> AudioBufferMut<'a, F> {
 }
 
 /// An input port of a block.
+///
+/// It is its own buffer, or [`InPlace`](Self::InPlace) when it shares the buffer of the output that
+/// its `in_place_pair` names. A buffer carries the I/O `latency` and the [`ConstantMask`] of the
+/// channels that have one value for the whole block.
+///
+/// # Examples
+///
+/// A port's buffer is planar: its channels are one plane each, back to back in one slice, built
+/// with [`Planes::new`](tutti_buffers::Planes::new) (input) or
+/// [`PlanesMut::new`](tutti_buffers::PlanesMut::new) (output). A silent stereo input marked as
+/// constant, and an output:
+///
+/// ```
+/// use tutti_clap::{AudioBuffer, AudioBufferMut, AudioInput, ConstantMask};
+/// use tutti_clap::tutti_buffers::{ChannelCount, Planes, PlanesMut};
+///
+/// let left_then_right = [0.0f32; 2 * 64];
+/// let input = AudioInput::from(
+///     AudioBuffer::from(Planes::new(&left_then_right, ChannelCount::STEREO)?)
+///         .with_constant_mask(ConstantMask::first_n(2)), // both channels are silence: say so
+/// );
+/// let mut data = [0.0f32; 2 * 64];
+/// let output = AudioBufferMut::from(PlanesMut::new(&mut data, ChannelCount::STEREO)?);
+/// # let _ = (input, output);
+/// # Ok::<(), tutti_clap::tutti_buffers::BufferError>(())
+/// ```
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum AudioInput<'a, F: Float> {
     /// The port's own buffer.
     Buffer(AudioBuffer<'a, F>),
-    /// The buffer of the output this port's `in_place_pair` names: input on entry, output after. It is
-    /// accepted only when the plugin declared that pair and the output is in the same call.
+    /// The buffer of the output this port's `in_place_pair` names: input on entry, output after. It
+    /// is accepted only when the plugin declared that pair and the output is in the same call.
     InPlace,
 }
 
@@ -216,6 +302,7 @@ pub enum AudioInput<'a, F: Float> {
 /// let from_buffer = AudioInput::from(AudioBuffer::from(planes));
 /// assert!(matches!(from_planes, AudioInput::Buffer(_)));
 /// assert!(matches!(from_buffer, AudioInput::Buffer(_)));
+///
 /// # Ok::<(), tutti_buffers::BufferError>(())
 /// ```
 impl<'a, F: Float> From<AudioBuffer<'a, F>> for AudioInput<'a, F> {

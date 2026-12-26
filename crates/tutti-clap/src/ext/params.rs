@@ -31,7 +31,7 @@ use crate::process::{Flusher, OutEvents, flush_audio, flush_inactive};
 use crate::string_sizes::CLAP_NAME_SIZE;
 
 bitflags! {
-    /// A parameter's flags (`clap_param_info_flags`).
+    /// What a host may do with a parameter, such as automate or hide it (`clap_param_info_flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamInfoFlags: u32 {
@@ -73,7 +73,7 @@ bitflags! {
 }
 
 bitflags! {
-    /// What a plugin asks the host to rescan (`clap_host_params::rescan`).
+    /// What a plugin asks its host to read again about its parameters (`clap_host_params::rescan`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamRescan: u32 {
@@ -83,14 +83,14 @@ bitflags! {
         const TEXT = CLAP_PARAM_RESCAN_TEXT;
         /// The info changed: a name, a module, or the periodic or hidden flag.
         const INFO = CLAP_PARAM_RESCAN_INFO;
-        /// Everything the host knows about parameters is invalid, cookies included (the plugin is not
-        /// active). The binding then passes the cookies it issued earlier as null.
+        /// Everything the host knows about parameters is invalid, cookies included (the plugin is
+        /// not active). The binding then passes the cookies it issued earlier as null.
         const ALL = CLAP_PARAM_RESCAN_ALL;
     }
 }
 
 bitflags! {
-    /// What a plugin asks the host to clear for a parameter (`clap_host_params::clear`).
+    /// What a plugin asks its host to forget about a parameter (`clap_host_params::clear`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ParamClear: u32 {
@@ -103,12 +103,37 @@ bitflags! {
     }
 }
 
-/// One parameter (`clap_param_info`).
+/// The name, range and default of one parameter, the knobs and switches of a plugin
+/// (`clap_param_info`).
 ///
-/// The binding checks what it needs to be safe: the values are finite and the default is within
-/// `[min_value, max_value]`. It passes the rest of what params.h says through as the plugin declared it,
-/// without checking: that `IS_ENUM` implies `IS_STEPPED`, that `IS_BYPASS` is stepped from 0 to 1 and that a
-/// plugin has at most one bypass parameter. An app that relies on them checks them.
+/// A *plain* value is a value in the parameter's own units, from `min_value` to `max_value`.
+///
+/// # Examples
+///
+/// Reading what a plugin says about its first parameter:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// let params = plugin.params().ok_or("no parameters")?;
+/// let gain = params.iter().next().ok_or("an empty list")??;
+/// assert_eq!((gain.name.as_str(), gain.module.as_str()), ("Gain", "Mix/Main"));
+/// assert_eq!((gain.min_value, gain.max_value, gain.default_value), (0.0, 1.0, 0.5));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # What is checked
+///
+/// The values are finite and the default is within `[min_value, max_value]`. The rest of what
+/// params.h says is passed through as the plugin declared it, without a check: that `IS_ENUM`
+/// implies `IS_STEPPED`, that `IS_BYPASS` is stepped from 0 to 1, and that a plugin has at most one
+/// bypass parameter. An app that relies on them checks them.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -117,9 +142,9 @@ pub struct ParamInfo {
     pub id: ParamId,
     /// The parameter's flags.
     pub flags: ParamInfoFlags,
-    /// The plugin's cookie for the parameter, valid for the activation epoch it was issued in: it goes back
-    /// to the plugin as null after a [`ParamRescan::ALL`] and for any other plugin. It is not serialized and
-    /// deserializes as `None`.
+    /// The plugin's cookie for the parameter, valid for the activation epoch it was issued in: it
+    /// goes back to the plugin as null after a [`ParamRescan::ALL`] and for any other plugin. It is
+    /// not serialized and deserializes as `None`.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub cookie: Option<Cookie>,
     /// The displayable name; the module is not part of it.
@@ -135,8 +160,11 @@ pub struct ParamInfo {
 }
 
 impl ParamInfo {
-    /// A parameter `id` called `name`, with no flags and no module, over `min_value..=max_value` and
-    /// starting at `default_value`. It has no cookie: only a plugin issues one.
+    /// Creates a parameter `id` called `name`, over `min_value..=max_value`, starting at
+    /// `default_value`.
+    ///
+    /// It has no flags, no module and no cookie (only a plugin issues one). An app builds one to
+    /// describe a parameter of its own; see [`step_count`](Self::step_count) for an example.
     #[must_use]
     pub fn new(
         id: ParamId,
@@ -157,29 +185,34 @@ impl ParamInfo {
         }
     }
 
-    /// The parameter with `flags`.
+    /// Returns the parameter with `flags`.
+    ///
+    /// See [`step_count`](Self::step_count) for an example.
     #[must_use]
     pub fn with_flags(mut self, flags: ParamInfoFlags) -> Self {
         self.flags = flags;
         self
     }
 
-    /// The parameter in the `/`-separated `module` path.
+    /// Returns the parameter in the `/`-separated `module` path, the group a user finds it in.
+    ///
+    /// See [`module_path`](Self::module_path) for an example.
     #[must_use]
     pub fn with_module(mut self, module: impl Into<String>) -> Self {
         self.module = module.into();
         self
     }
 
-    /// How many steps a stepped parameter has: `None` unless it has [`IS_STEPPED`](ParamInfoFlags::IS_STEPPED).
+    /// How many steps a stepped parameter has: `None` unless it has
+    /// [`IS_STEPPED`](ParamInfoFlags::IS_STEPPED).
     ///
-    /// A stepped value is an integer, converted by truncating (params.h), so the values are the integers from
-    /// `trunc(min_value)` to `trunc(max_value)` and the steps are their difference: `Some(0)` is one value.
-    /// A difference above `u64::MAX` saturates.
+    /// A stepped value is an integer, converted by truncating (params.h), so the values are the
+    /// integers from `trunc(min_value)` to `trunc(max_value)` and the steps are their difference:
+    /// `Some(0)` is one value. A difference above `u64::MAX` saturates.
     ///
     /// A range whose ends are not integers is counted the same way; a host that refuses it asks
-    /// [`has_integer_bounds`](Self::has_integer_bounds), and one with a ceiling of its own converts the count
-    /// (`u32::try_from`).
+    /// [`has_integer_bounds`](Self::has_integer_bounds), and one with a ceiling of its own converts
+    /// the count (`u32::try_from`).
     ///
     /// # Examples
     ///
@@ -201,15 +234,29 @@ impl ParamInfo {
             .then(|| (self.max_value.trunc() - self.min_value.trunc()) as u64)
     }
 
-    /// Whether `min_value` and `max_value` are both integers, as the ends of a stepped parameter are meant
-    /// to be.
+    /// Returns whether `min_value` and `max_value` are both integers, as the ends of a stepped
+    /// parameter are meant to be.
+    ///
+    /// See [`step_count`](Self::step_count) for an example.
     #[must_use]
     pub fn has_integer_bounds(&self) -> bool {
         self.min_value.fract() == 0.0 && self.max_value.fract() == 0.0
     }
 
-    /// The names of the [`module`](Self::module) path, outermost first: the text between its `/`s. An empty
-    /// name (from a leading, trailing or doubled `/`, or an empty path) is none.
+    /// Returns the names of the [`module`](Self::module) path, outermost first.
+    ///
+    /// These are the texts between its `/`s. An empty name (from a leading, trailing or doubled
+    /// `/`, or an empty path) is left out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::ParamInfo;
+    /// use tutti_clap::tutti_param::ParamId;
+    ///
+    /// let cutoff = ParamInfo::new(ParamId::new(0), "Cutoff", 0.0, 1.0, 0.5).with_module("Filter/Main/");
+    /// assert!(cutoff.module_path().eq(["Filter", "Main"]));
+    /// ```
     pub fn module_path(&self) -> impl DoubleEndedIterator<Item = &str> {
         self.module.split('/').filter(|name| !name.is_empty())
     }
@@ -225,15 +272,71 @@ pub(crate) enum Flush<'a> {
     },
 }
 
-/// A plugin's parameters (`clap_plugin_params`): the view [`Plugin::params`](crate::Plugin::params)
-/// and [`AudioThread::params`](crate::AudioThread::params) give. The module docs are the guide.
+/// A plugin's parameters: their names, ranges, values and the text it shows for a value.
 ///
-/// The reads are `[main-thread]`. `flush` is `[active ? audio-thread : main-thread]`: it exists on the view of
-/// an [`Inactive`] plugin and on the [`Audio`] view of an activation.
+/// A *parameter* is a setting of the plugin that the user can turn and the host can automate, such
+/// as a gain or a filter's cutoff. Ask for them with [`Plugin::params`](crate::Plugin::params), or
+/// [`AudioThread::params`](crate::AudioThread::params) on the audio thread. Both answer `None` for
+/// a plugin without parameters.
 ///
 /// # Examples
 ///
-/// An active plugin's `flush` is the audio thread's, so the main-thread view has none:
+/// Listing the parameters of a loaded plugin, and reading one:
+///
+/// ```
+/// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let host = Host::new(main, "my-host", "0.1")?;
+/// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+/// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+/// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// let params = plugin.params().ok_or("no parameters")?;
+/// let names: Vec<String> = params.iter().filter_map(Result::ok).map(|p| p.name).collect();
+/// assert_eq!(names, ["Gain", "Mode", "Hidden"]);
+///
+/// // A parameter is known by its id, not by its place in the list.
+/// let gain = ParamId::new(7);
+/// assert_eq!(params.value(gain)?, 0.25);
+/// assert_eq!(params.value_to_text(gain, 0.5)?, "0.50 dB");
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Using it
+///
+/// [`iter`](Self::iter) scans the list into owned [`ParamInfo`] copies. Keep the
+/// [`ParamInfo::cookie`] with the id: a [`ParamValue`](crate::ParamValue) sent back with
+/// [`with_cookie`](crate::ParamValue::with_cookie) lets the plugin skip its lookup. A value is
+/// written by sending a `ParamValue` event: with `process` while the plugin is active, or with
+/// `flush` while it is not (or from the audio thread between blocks).
+///
+/// # What the host must do
+///
+/// A host that offers [`HostExtensions::PARAMS`](crate::HostExtensions::PARAMS) with
+/// [`Host::with_extensions`](crate::Host::with_extensions) promises the plugin three things:
+///
+/// - After [`Notices::params`](crate::Notices::params) is not empty (read with
+///   [`Plugin::take_notices`](crate::Plugin::take_notices)), re-read what it names:
+///   [`ParamRescan::VALUES`] the values, [`ParamRescan::TEXT`] the texts, [`ParamRescan::INFO`] the
+///   [`ParamInfo`] records. [`ParamRescan::ALL`] invalidates everything the app holds, every
+///   [`Cookie`] included: scan the list again and replace the stored cookies. A
+///   cookie issued before an `ALL` is passed to the plugin as null, which is always safe, so a
+///   stale one costs a lookup and nothing else.
+/// - Clear what a [`HostEvent::ParamsClear`](crate::HostEvent::ParamsClear) names (the automation
+///   or the modulation the app holds for the parameter), read with
+///   [`Plugin::host_events`](crate::Plugin::host_events).
+/// - Schedule a flush after [`Requests::PARAMS_FLUSH`](crate::Requests::PARAMS_FLUSH): call `flush`
+///   on the plugin's parameters while it is inactive, or run `process` while it is active, so the
+///   events the plugin wants to push reach the app.
+///
+/// # Threads
+///
+/// The reads are `[main-thread]`. `flush` is `[active ? audio-thread : main-thread]`: it exists on
+/// the view of an [`Inactive`] plugin and on the [`Audio`] view of an activation. So the
+/// main-thread view of an active plugin has none:
 ///
 /// ```compile_fail,E0599
 /// # use tutti_clap::{Active, Plugin};
@@ -242,15 +345,6 @@ pub(crate) enum Flush<'a> {
 /// fn flush(plugin: &mut Plugin<Active>, out: &mut OutEvents) {
 ///     let _ = plugin.params().unwrap().flush(Events::default(), out);
 /// }
-/// ```
-///
-/// ```no_run
-/// # use tutti_clap::{Inactive, Plugin};
-/// fn names(plugin: &mut Plugin<Inactive>) -> Vec<String> {
-///     let Some(params) = plugin.params() else { return Vec::new() };
-///     params.iter().filter_map(Result::ok).map(|p| p.name).collect()
-/// }
-/// # let _ = names;
 /// ```
 pub struct PluginParams<'a, C> {
     view: View<'a, clap_plugin_params>,
@@ -267,7 +361,9 @@ impl<C> fmt::Debug for PluginParams<'_, C> {
     }
 }
 
-/// The parameters of a [`PluginParams`] view: see [`PluginParams::iter`].
+/// An iterator over a plugin's parameters.
+///
+/// This struct is created by [`PluginParams::iter`].
 pub struct ParamInfos<'v, 'a, C> {
     walk: Walk<'v, PluginParams<'a, C>>,
     /// The ids of the records read so far.
@@ -323,17 +419,21 @@ impl<'a, C> PluginParams<'a, C> {
 }
 
 impl<'a, C: Main> PluginParams<'a, C> {
-    /// The parameters in index order (`[main-thread]`), as owned copies.
+    /// Returns an iterator over the parameters in index order, as owned copies (`[main-thread]`).
     ///
-    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`), is
-    /// fused and clones. A parameter that breaks a rule does not end the walk: the next one is read.
+    /// The iterator knows its length (CLAP's `count`, read once; 0 when the plugin has no `count`),
+    /// is fused and clones. A parameter that breaks a rule does not end the walk: the next one is
+    /// read. See [`PluginParams`] for an example.
     ///
     /// # Errors
     ///
-    /// An item is an [`ErrorKind::Malformed`] error when the plugin has no `get_info` or answers false for
-    /// an index below its count, a `min_value`, `max_value` or `default_value` is not finite, the default
-    /// is outside `[min_value, max_value]`, the name or module is not UTF-8, or the id is an earlier
-    /// parameter's (the id is the parameter's identity).
+    /// An item is an [`ErrorKind::Malformed`] error when:
+    ///
+    /// - the plugin has no `get_info`, or answers false for an index below its count;
+    /// - `min_value`, `max_value` or `default_value` is not finite;
+    /// - the default is outside `[min_value, max_value]`;
+    /// - the name or module is not UTF-8;
+    /// - the id is an earlier parameter's (the id is the parameter's identity).
     #[must_use]
     pub fn iter(&self) -> ParamInfos<'_, 'a, C> {
         let len = self.view.ext().count.map_or(0, |count| {
@@ -346,22 +446,36 @@ impl<'a, C: Main> PluginParams<'a, C> {
         }
     }
 
-    /// The parameter `id`, found by a scan of the plugin's list (`[main-thread]`): the identity of a parameter
-    /// is its id, not its index. The first record with `id` is the answer, and is checked as
-    /// [`iter`](Self::iter) checks it; every other record is skipped unchecked.
+    /// Returns the parameter `id` (`[main-thread]`).
     ///
-    /// ```no_run
-    /// # fn name(params: &tutti_clap::PluginParams<'_, tutti_clap::Inactive>) -> Result<(), tutti_clap::Error> {
-    /// let info = params.info(tutti_clap::tutti_param::ParamId::new(3))?;
-    /// println!("{}", info.name);
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// The identity of a parameter is its id, not its index, so this scans the plugin's list. The
+    /// first record with `id` is the answer, and is checked as [`iter`](Self::iter) checks it;
+    /// every other record is skipped unchecked.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] when the plugin has no parameter with `id`; [`ErrorKind::Malformed`] when the
-    /// record with `id` breaks a rule of [`iter`](Self::iter).
+    /// Returns [`ErrorKind::NotFound`] if the plugin has no parameter with `id`, and
+    /// [`ErrorKind::Malformed`] if the record with `id` breaks a rule of [`iter`](Self::iter).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::ErrorKind;
+    /// use tutti_clap::tutti_param::ParamId;
+    ///
+    /// let params = plugin.params().ok_or("no parameters")?;
+    /// assert_eq!(params.info(ParamId::new(9))?.name, "Mode");
+    /// assert_eq!(params.info(ParamId::new(8)).unwrap_err().kind(), ErrorKind::NotFound);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn info(&self, id: ParamId) -> Result<ParamInfo, Error> {
         for index in self.iter().walk.indices {
             let index = index?;
@@ -441,12 +555,16 @@ impl<'a, C: Main> PluginParams<'a, C> {
         })
     }
 
-    /// The parameter's current plain value (`[main-thread]`).
+    /// Returns the parameter's current plain value (`[main-thread]`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers false (it has no parameter `id`);
-    /// [`ErrorKind::Malformed`] when it has no `get_value`.
+    /// Returns [`ErrorKind::Refused`] if the plugin answers false (it has no parameter `id`), and
+    /// [`ErrorKind::Malformed`] if it has no `get_value`.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginParams`] for an example.
     pub fn value(&self, id: ParamId) -> Result<f64, Error> {
         const OP: &str = "read a parameter's value";
         let get = self
@@ -461,15 +579,20 @@ impl<'a, C: Main> PluginParams<'a, C> {
             .ok_or_else(|| Error::new(ErrorKind::Refused, OP, "the plugin has no value for the id"))
     }
 
-    /// The text the plugin shows for `value` (`[main-thread]`).
+    /// Returns the text the plugin shows for `value`, with its unit (`[main-thread]`).
     ///
     /// The plugin writes into a buffer of [`CLAP_NAME_SIZE`] bytes, the terminating NUL included.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers false (no text for the value, or one that does not fit);
-    /// [`ErrorKind::Malformed`] when it has no `value_to_text`, writes no terminating NUL within the buffer,
-    /// or its text is not UTF-8.
+    /// Returns [`ErrorKind::Refused`] if the plugin answers false (no text for the value, or one
+    /// that does not fit). Returns [`ErrorKind::Malformed`] if it has no `value_to_text`, writes no
+    /// terminating NUL within the buffer, or its text is not UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// See [`PluginParams`] for an example, and [`text_to_value`](Self::text_to_value) for the way
+    /// back.
     ///
     /// [`CLAP_NAME_SIZE`]: crate::CLAP_NAME_SIZE
     pub fn value_to_text(&self, id: ParamId, value: f64) -> Result<String, Error> {
@@ -504,13 +627,33 @@ impl<'a, C: Main> PluginParams<'a, C> {
             .ok_or_else(|| Error::malformed(OP, "the plugin's text is not a UTF-8 C string"))
     }
 
-    /// The plain value `text` stands for (`[main-thread]`).
+    /// Returns the plain value `text` stands for, as when a user types one in (`[main-thread]`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when `text` holds a NUL (CLAP's text is a C
-    /// string); [`ErrorKind::Refused`] when the plugin cannot read the text (it answers false);
-    /// [`ErrorKind::Malformed`] when it has no `text_to_value`.
+    /// Returns [`ErrorKind::InvalidInput`], without calling the plugin, if `text` holds a NUL
+    /// (CLAP's text is a C string). Returns [`ErrorKind::Refused`] if the plugin cannot read the
+    /// text (it answers false), and [`ErrorKind::Malformed`] if it has no `text_to_value`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::tutti_param::ParamId;
+    ///
+    /// let params = plugin.params().ok_or("no parameters")?;
+    /// let gain = ParamId::new(7);
+    /// assert_eq!(params.text_to_value(gain, "0.75 dB")?, 0.75);
+    /// assert!(params.text_to_value(gain, "loud").is_err());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn text_to_value(&self, id: ParamId, text: &str) -> Result<f64, Error> {
         let text = CString::new(text).map_err(|_| {
             Error::new(
@@ -537,8 +680,8 @@ impl<'a, C: Main> PluginParams<'a, C> {
     }
 }
 
-/// A `flush` that cannot reach the plugin. A macro, so the reason is a literal and the audio thread's
-/// error allocates nothing.
+/// A `flush` that cannot reach the plugin. A macro, so the reason is a literal and the audio
+/// thread's error allocates nothing.
 macro_rules! no_flush {
     ($kind:expr, $what:literal $(,)?) => {
         static_error!($kind, "flush the parameters", $what)
@@ -546,20 +689,77 @@ macro_rules! no_flush {
 }
 
 impl PluginParams<'_, Inactive> {
-    /// Flushes parameter changes through an inactive plugin (`[main-thread]`): `input` goes in, and what the
-    /// plugin pushes goes into `output`.
+    /// Sends parameter changes to an inactive plugin, outside any block of audio (`[main-thread]`).
     ///
-    /// The block is `input`'s: `output` takes events before its frames, in order. The input's C events are
-    /// built in adapters reserved when the plugin was made, of the size
-    /// [`Host::with_flush_capacity`](crate::Host::with_flush_capacity) gave. What `output` refuses is counted in
-    /// [`Counts::flush_events_lost`](crate::Counts::flush_events_lost).
+    /// `input` goes in, and what the plugin pushes goes into `output`. The block is `input`'s:
+    /// `output` takes events before its frames, in order. The input's C events are built in
+    /// adapters reserved when the plugin was made, of the size
+    /// [`Host::with_flush_capacity`](crate::Host::with_flush_capacity) gave. What `output` refuses
+    /// is counted in [`Counts::flush_events_lost`](crate::Counts::flush_events_lost).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`], without calling the plugin, when the input holds more events than the
-    /// flush capacity, raw payloads over its bytes, a raw event of the core space, a value outside CLAP's
-    /// range, or a block of more than `u32::MAX` frames; [`ErrorKind::Malformed`] when the plugin has no
-    /// `flush`.
+    /// Returns [`ErrorKind::InvalidInput`], without calling the plugin, if the input holds more
+    /// events than the flush capacity, raw payloads over its bytes, a raw event of the core space,
+    /// a value outside CLAP's range, or a block of more than `u32::MAX` frames. Returns
+    /// [`ErrorKind::Malformed`] if the plugin has no `flush`.
+    ///
+    /// # Examples
+    ///
+    /// Setting a gain while no audio runs:
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// use tutti_clap::{Event, EventCapacity, OutEvents, ParamValue};
+    /// use tutti_clap::tutti_events::{Events, Timed};
+    /// use tutti_clap::tutti_param::ParamId;
+    /// use tutti_clap::tutti_units::Samples;
+    ///
+    /// let change = Event::from(ParamValue::new(ParamId::new(7), 0.5));
+    /// let items = [Timed::new(Samples::new(0), change)];
+    /// let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256));
+    ///
+    /// let mut params = plugin.params().ok_or("no parameters")?;
+    /// params.flush(Events::new(&items, Samples::new(1))?, &mut out)?;
+    /// assert!(out.is_empty(), "this plugin sends nothing back");
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Setting a parameter and reading it back:
+    ///
+    /// ```no_run
+    /// use tutti_clap::{Event, ParamValue};
+    /// use tutti_clap::{Inactive, Plugin};
+    /// use tutti_clap::EventCapacity;
+    /// use tutti_clap::OutEvents;
+    /// use tutti_clap::tutti_events::{Events, Timed};
+    /// use tutti_clap::tutti_units::Samples;
+    ///
+    /// fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), tutti_clap::Error> {
+    ///     let Some(mut params) = plugin.params() else { return Ok(()) };
+    ///     let list: Vec<_> = params.iter().collect::<Result<_, _>>()?;
+    ///     for info in &list {
+    ///         let value = params.value(info.id)?;
+    ///         let shown = params.value_to_text(info.id, value).ok();
+    ///         println!("{}: {value} ({shown:?})", info.name);
+    ///     }
+    ///     if let Some(first) = list.first() {
+    ///         let set = ParamValue::new(first.id, first.default_value).with_cookie(first.cookie);
+    ///         let event = Timed::new(Samples::new(0), Event::from(set));
+    ///         let mut out = OutEvents::with_capacity(EventCapacity::new(16, 0));
+    ///         params.flush(Events::new(&[event], Samples::new(1)).unwrap(), &mut out)?;
+    ///         assert_eq!(params.value(first.id)?, first.default_value);
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn flush(
         &mut self,
         input: Events<'_, Event<'_>>,
@@ -586,17 +786,45 @@ impl PluginParams<'_, Inactive> {
 }
 
 impl PluginParams<'_, Audio> {
-    /// Flushes parameter changes on the audio thread (`[audio-thread]`): `input` goes in, and what the
-    /// plugin pushes goes into `output`. Nothing is allocated.
+    /// Sends parameter changes on the audio thread, outside `process` (`[audio-thread]`).
     ///
-    /// The input's C events are built in the activation's scratch, so the limits are
-    /// [`activate`](crate::Plugin::activate)'s [`EventCapacity`]; what `output` refuses is counted in
-    /// [`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost).
+    /// `input` goes in, and what the plugin pushes goes into `output`. Nothing is allocated. The
+    /// input's C events are built in the activation's scratch, so the limits are
+    /// [`activate`](crate::Plugin::activate)'s [`EventCapacity`]; what `output` refuses is counted
+    /// in [`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost).
     ///
     /// # Errors
     ///
     /// The same kinds as the inactive [`flush`](PluginParams::flush), with the activation's
     /// [`EventCapacity`] as the limit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_clap::{Entry, Host, tutti_rt_main_thread::MainThreadMarker};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let host = Host::new(main, "my-host", "0.1")?;
+    /// # let entry = Entry::open(tutti_clap_test_plugin::library_path())?;
+    /// # let factory = entry.plugin_factory().ok_or("no plugins")?;
+    /// # let mut plugin = factory.create_plugin(&host, "tutti.test.effect")?;
+    /// # let (mut plugin, mut processor) = plugin.activate::<f32>(
+    /// #     tutti_clap::tutti_units::SampleRate::new(48_000.0).ok_or("rate")?,
+    /// #     tutti_clap::tutti_units::Samples::new(1),
+    /// #     tutti_clap::tutti_buffers::MaxBlock::new(tutti_clap::tutti_units::Samples::new(256))
+    /// #         .ok_or("block")?,
+    /// #     tutti_clap::EventCapacity::new(16, 256),
+    /// # )?;
+    /// use tutti_clap::{EventCapacity, OutEvents};
+    /// use tutti_clap::tutti_events::Events;
+    ///
+    /// let mut out = OutEvents::with_capacity(EventCapacity::new(16, 256)); // before the first block
+    /// let (mut audio, _main) = plugin.enter_on_main_thread(&mut processor)?;
+    /// let mut params = audio.params().ok_or("no parameters")?;
+    /// params.flush(Events::default(), &mut out)?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn flush(
         &mut self,
         input: Events<'_, Event<'_>>,

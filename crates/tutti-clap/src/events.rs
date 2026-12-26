@@ -85,16 +85,22 @@ impl RoundFrom<Pan> for tutti_units::Pan {
     }
 }
 
-/// A parameter pointer the plugin issued (`clap_param_info::cookie`), which a host gives back.
+/// A handle a plugin gave you for one of its parameters, to hand back when you set it.
 ///
-/// CLAP: "the host will either provide the cookie as issued or nullptr". A `Cookie` remembers the plugin
-/// instance and the cookie epoch it was issued in, and the binding passes it only to that instance in that
-/// epoch: any other cookie reaches the plugin as null, which CLAP requires a plugin to handle. The binding
-/// never dereferences it, and safe code cannot make one.
+/// It saves the plugin a lookup. You get one from a [`ParamInfo`](crate::ParamInfo) and attach it
+/// with [`ParamValue::with_cookie`]. You never need one: sending none is always correct.
 ///
-/// The epoch is the plugin's parameter epoch, which `clap_host_params::rescan(CLAP_PARAM_RESCAN_ALL)` bumps
-/// ("the cookie is invalidated by a call to ... rescan(ALL)"): a cookie from before such a rescan reaches the
-/// plugin as null.
+/// # Specification
+///
+/// CLAP: "the host will either provide the cookie as issued or nullptr"
+/// (`clap_param_info::cookie`). A `Cookie` remembers the plugin instance and the cookie epoch it
+/// was issued in. The binding passes it only to that instance in that epoch. Any other cookie
+/// reaches the plugin as null, which CLAP requires a plugin to handle. The binding never
+/// dereferences it, and safe code cannot make one.
+///
+/// The epoch is the plugin's parameter epoch. `clap_host_params::rescan(CLAP_PARAM_RESCAN_ALL)`
+/// ends it ("the cookie is invalidated by a call to ... rescan(ALL)"), so a cookie from before such
+/// a rescan reaches the plugin as null.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cookie {
     pub(crate) ptr: usize,
@@ -182,8 +188,30 @@ bitflags! {
     }
 }
 
-/// The PCKN tuple (port, channel, key, note id) of a note event; `None` is CLAP's `-1` wildcard
-/// (events.h:124-140).
+/// Which notes an event is for: any mix of note id, port, channel and key.
+///
+/// A field left `None` matches every value, as CLAP's `-1` wildcard does (events.h:124-140). The
+/// default matches every note. A *note id* is a number you give a note so that you can name it
+/// again; a *port* is a note input of the plugin.
+///
+/// # Examples
+///
+/// Every note of key 60 on channel 0, and then only note number 7:
+///
+/// ```
+/// use tutti_clap::{NoteAddress, NoteId, PortIndex};
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+///
+/// let middle_c = NoteAddress::default()
+///     .with_port_index(PortIndex::new(0).unwrap())
+///     .with_channel(MidiChannel::new(0).unwrap())
+///     .with_key(NoteNumber::new(60).unwrap());
+/// assert_eq!(middle_c.note_id, None);
+///
+/// let one_note = middle_c.with_note_id(NoteId::new(7).unwrap());
+/// assert_eq!(one_note.note_id, NoteId::new(7));
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -199,28 +227,36 @@ pub struct NoteAddress {
 }
 
 impl NoteAddress {
-    /// The address with the note id `note_id`.
+    /// Returns the address with the note id `note_id`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_note_id(mut self, note_id: NoteId) -> Self {
         self.note_id = Some(note_id);
         self
     }
 
-    /// The address with the note port `port_index`.
+    /// Returns the address with the note port `port_index`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_port_index(mut self, port_index: PortIndex) -> Self {
         self.port_index = Some(port_index);
         self
     }
 
-    /// The address with the MIDI channel `channel`.
+    /// Returns the address with the MIDI channel `channel`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_channel(mut self, channel: MidiChannel) -> Self {
         self.channel = Some(channel);
         self
     }
 
-    /// The address with the key `key`.
+    /// Returns the address with the key `key`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_key(mut self, key: NoteNumber) -> Self {
         self.key = Some(key);
@@ -228,11 +264,15 @@ impl NoteAddress {
     }
 }
 
-/// The address of a note-on: the port, channel and key are always named, since events.h calls a note-on with a
-/// `-1` (wildcard) for any of them invalid. Only the note id may be unknown (`None` is `-1`, "not
-/// tracked").
+/// The address of a note that starts: its port, channel and key, and optionally a note id.
+///
+/// Unlike [`NoteAddress`], port, channel and key are always named, since events.h calls a note-on
+/// with a `-1` (wildcard) for any of them invalid. Only the note id may be unknown (`None` is `-1`,
+/// "not tracked").
 ///
 /// # Examples
+///
+/// Middle C on the first port, and the same as a wider address:
 ///
 /// ```
 /// use tutti_clap::{NoteAddress, NoteOnAddress, PortIndex};
@@ -262,7 +302,9 @@ pub struct NoteOnAddress {
 }
 
 impl NoteOnAddress {
-    /// The address of the key `key` on `channel` of the note port `port_index`, with no note id.
+    /// Creates the address of key `key` on `channel` of note port `port_index`, with no note id.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(port_index: PortIndex, channel: MidiChannel, key: NoteNumber) -> Self {
         Self {
@@ -273,7 +315,9 @@ impl NoteOnAddress {
         }
     }
 
-    /// The address with the note id `note_id`.
+    /// Returns the address with the note id `note_id`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_note_id(mut self, note_id: NoteId) -> Self {
         self.note_id = Some(note_id);
@@ -292,7 +336,31 @@ impl From<NoteOnAddress> for NoteAddress {
     }
 }
 
-/// A note-on: where, and how hard. Its address has no wildcard, so an invalid note-on cannot be built:
+/// A note starting: which note, and how hard it was played.
+///
+/// *Velocity* is how hard, from 0 to 1. The address has no wildcard, so an invalid note-on cannot
+/// be built.
+///
+/// # Examples
+///
+/// Play middle C at half velocity:
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, NoteOn, NoteOnAddress, PortIndex};
+/// use tutti_midi1::MidiChannel;
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_units::Velocity;
+///
+/// let address = NoteOnAddress::new(
+///     PortIndex::new(0).unwrap(),
+///     MidiChannel::new(0).unwrap(),
+///     NoteNumber::new(60).unwrap(),
+/// );
+/// let event = Event::from(NoteOn::new(address, Velocity::new(0.5).unwrap()));
+/// assert!(matches!(event.body, EventBody::NoteOn(_)));
+/// ```
+///
+/// A wildcard does not compile:
 ///
 /// ```compile_fail,E0308
 /// use tutti_clap::{NoteOn, NoteOnAddress};
@@ -311,14 +379,31 @@ pub struct NoteOn {
 }
 
 impl NoteOn {
-    /// A note-on at `address` with `velocity`.
+    /// Creates a note-on at `address` with `velocity`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(address: NoteOnAddress, velocity: Velocity) -> Self {
         Self { address, velocity }
     }
 }
 
-/// A note-off: where, and how hard.
+/// A note ending: which notes, and how hard the key was released.
+///
+/// It is the payload of [`EventBody::NoteOff`].
+///
+/// # Examples
+///
+/// Release every note:
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, Note, NoteAddress};
+/// use tutti_units::Velocity;
+///
+/// let off = Note::new(NoteAddress::default(), Velocity::new(0.0).unwrap());
+/// let event = Event::new(EventBody::NoteOff(off));
+/// assert!(matches!(event.body, EventBody::NoteOff(_)));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -330,7 +415,9 @@ pub struct Note {
 }
 
 impl Note {
-    /// A note-off (or choke, or end) at `address` with `velocity`.
+    /// Creates a note-off at `address` with `velocity`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(address: NoteAddress, velocity: Velocity) -> Self {
         Self { address, velocity }
@@ -359,9 +446,20 @@ pub enum Expression {
 }
 
 impl Expression {
-    /// Whether the value is in the range the header gives it (`events.h`): a volume above 0 and at most 4, a tuning
-    /// of at most 120 semitones either way. The other types carry only values in range. A `process` with one out of
-    /// range is refused.
+    /// Returns `true` if the value is in the range `events.h` gives it.
+    ///
+    /// A volume is above 0 and at most 4; a tuning is at most 120 semitones either way. The other
+    /// types carry only values in range. A `process` with one out of range is refused.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::Expression;
+    /// use tutti_units::Semitones;
+    ///
+    /// assert!(Expression::Tuning(Semitones::new(120.0)).is_in_range());
+    /// assert!(!Expression::Tuning(Semitones::new(121.0)).is_in_range());
+    /// ```
     #[must_use]
     pub fn is_in_range(&self) -> bool {
         match *self {
@@ -376,7 +474,21 @@ impl Expression {
     }
 }
 
-/// A note expression on a note.
+/// A change to how one note sounds while it plays, such as its pitch or loudness.
+///
+/// # Examples
+///
+/// Bend every note up two semitones:
+///
+/// ```
+/// use tutti_clap::{Expression, NoteAddress, NoteExpression};
+/// use tutti_units::Semitones;
+///
+/// let bend = Expression::Tuning(Semitones::new(2.0));
+/// assert!(bend.is_in_range());
+/// let event = NoteExpression::new(NoteAddress::default(), bend);
+/// assert_eq!(event.expression, bend);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -388,7 +500,9 @@ pub struct NoteExpression {
 }
 
 impl NoteExpression {
-    /// `expression` on the notes `address` names.
+    /// Creates a change of `expression` on the notes `address` names.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(address: NoteAddress, expression: Expression) -> Self {
         Self {
@@ -398,7 +512,29 @@ impl NoteExpression {
     }
 }
 
-/// A parameter value (`clap_event_param_value`): the plain value, in the parameter's own range.
+/// A change of one parameter to a new value.
+///
+/// A *parameter* is one setting of a plugin, such as a filter's cutoff. The value is the plain
+/// value, in the parameter's own range (`clap_event_param_value`); a
+/// [`ParamInfo`](crate::ParamInfo) says what that range is.
+///
+/// # Examples
+///
+/// Set parameter 3 to 0.25, first for every note and then for one key:
+///
+/// ```
+/// use tutti_clap::{NoteAddress, ParamValue};
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_param::ParamId;
+///
+/// let value = ParamValue::new(ParamId::new(3), 0.25);
+/// assert_eq!(value.address, NoteAddress::default());
+///
+/// let per_key = value
+///     .with_address(NoteAddress::default().with_key(NoteNumber::new(60).unwrap()))
+///     .with_cookie(None); // or the cookie of the parameter's `ParamInfo`
+/// assert_eq!(per_key.value, 0.25);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ParamValue {
@@ -413,7 +549,9 @@ pub struct ParamValue {
 }
 
 impl ParamValue {
-    /// `value` for the parameter `param_id`, for every note and with no cookie.
+    /// Creates a change of parameter `param_id` to `value`, for every note and with no cookie.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(param_id: ParamId, value: f64) -> Self {
         Self {
@@ -429,14 +567,19 @@ impl ParamValue {
         }
     }
 
-    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo) gave, if it gave one.
+    /// Returns the event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo)
+    /// gave, if it gave one.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
         self.cookie = cookie;
         self
     }
 
-    /// The event for the notes `address` names.
+    /// Returns the event for the notes `address` names.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_address(mut self, address: NoteAddress) -> Self {
         self.address = address;
@@ -444,7 +587,23 @@ impl ParamValue {
     }
 }
 
-/// A parameter modulation (`clap_event_param_mod`).
+/// A temporary offset added to a parameter (*modulation*), leaving its value as set.
+///
+/// This is `clap_event_param_mod`.
+///
+/// # Examples
+///
+/// Push parameter 3 up by 0.1:
+///
+/// ```
+/// use tutti_clap::{NoteAddress, ParamMod};
+/// use tutti_param::ParamId;
+///
+/// let up = ParamMod::new(ParamId::new(3), 0.1)
+///     .with_address(NoteAddress::default())
+///     .with_cookie(None);
+/// assert_eq!(up.amount, 0.1);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ParamMod {
@@ -459,7 +618,10 @@ pub struct ParamMod {
 }
 
 impl ParamMod {
-    /// The modulation `amount` for the parameter `param_id`, for every note and with no cookie.
+    /// Creates a modulation of `amount` for parameter `param_id`, for every note and with no
+    /// cookie.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(param_id: ParamId, amount: f64) -> Self {
         Self {
@@ -475,14 +637,19 @@ impl ParamMod {
         }
     }
 
-    /// The event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo) gave, if it gave one.
+    /// Returns the event with the parameter's `cookie`, which a [`ParamInfo`](crate::ParamInfo)
+    /// gave, if it gave one.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_cookie(mut self, cookie: Option<Cookie>) -> Self {
         self.cookie = cookie;
         self
     }
 
-    /// The event for the notes `address` names.
+    /// Returns the event for the notes `address` names.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_address(mut self, address: NoteAddress) -> Self {
         self.address = address;
@@ -490,11 +657,11 @@ impl ParamMod {
     }
 }
 
-/// One number of a [`TimeSignature`]: a positive `u16` (`tsig_num`, `tsig_denom`), so no value the header
-/// cannot carry, and no zero, is writable.
+/// One number of a [`TimeSignature`]: a positive `u16` (`tsig_num`, `tsig_denom`), so no value the
+/// header cannot carry, and no zero, is writable.
 ///
-/// It is a `u16` because `clap_event_transport` declares both fields `uint16_t`; `tutti_vst3`'s is an `i32`
-/// because VST3's `ProcessContext` declares `int32`.
+/// It is a `u16` because `clap_event_transport` declares both fields `uint16_t`; `tutti_vst3`'s is
+/// an `i32` because VST3's `ProcessContext` declares `int32`.
 ///
 /// # Examples
 ///
@@ -536,7 +703,9 @@ pub struct TimeSignature {
 }
 
 impl TimeSignature {
-    /// The signature `numerator`/`denominator`.
+    /// Creates the signature `numerator`/`denominator`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(numerator: SignatureNumber, denominator: SignatureNumber) -> Self {
         Self {
@@ -566,8 +735,8 @@ impl TempoIncrement {
     pub const ZERO: Self = Self(0.0);
 }
 
-/// The tempo of the transport (`HAS_TEMPO`): the tempo and its change per sample until the next transport
-/// event.
+/// The tempo of the transport (`HAS_TEMPO`): the tempo and its change per sample until the next
+/// transport event.
 ///
 /// # Examples
 ///
@@ -589,7 +758,9 @@ pub struct Tempo {
 }
 
 impl Tempo {
-    /// A tempo of `bpm` that does not change.
+    /// Creates a tempo of `bpm` that does not change.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(bpm: Bpm) -> Self {
         Self {
@@ -598,7 +769,9 @@ impl Tempo {
         }
     }
 
-    /// The tempo with `increment` set.
+    /// Returns the tempo with `increment` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_increment(mut self, increment: TempoIncrement) -> Self {
         self.increment = increment;
@@ -606,15 +779,14 @@ impl Tempo {
     }
 }
 
-/// The loop of the transport: its start and its end on a timeline ([`Beat`] or [`Seconds`]), the end not
-/// before the start.
+/// The part of the song that repeats: its start and its end.
 ///
-/// The header (`events.h`) gives no order, but a loop that ends before it starts is no range, so
-/// [`new`](Self::new) refuses it; a plugin's transport event that carries one is refused. An empty loop
-/// (`start == end`), which hosts send as zeros, is a range: `tutti_vst3`'s `LoopRange` has the same rule
-/// (`tutti_units::LoopRange` refuses an empty one, so it is not used).
+/// The two are points on a timeline, in [`Beat`]s or [`Seconds`], and the end is not before the
+/// start.
 ///
 /// # Examples
+///
+/// A loop over beats 4 to 12:
 ///
 /// ```
 /// use tutti_clap::LoopRange;
@@ -624,6 +796,13 @@ impl Tempo {
 /// assert_eq!((cycle.start(), cycle.end()), (Beat::new(4.0), Beat::new(12.0)));
 /// assert!(LoopRange::new(Beat::new(12.0), Beat::new(4.0)).is_none());
 /// ```
+///
+/// # Specification
+///
+/// `events.h` gives no order, but a loop that ends before it starts is no range, so
+/// [`new`](Self::new) refuses it, and a plugin's transport event that carries one is refused. An
+/// empty loop (`start == end`), which hosts send as zeros, is a range. `tutti_vst3`'s `LoopRange`
+/// has the same rule (`tutti_units::LoopRange` refuses an empty one, so it is not used).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LoopRange<T = Beat> {
     start: T,
@@ -631,19 +810,26 @@ pub struct LoopRange<T = Beat> {
 }
 
 impl<T: PartialOrd + Copy> LoopRange<T> {
-    /// The loop from `start` to `end`; `None` when `end` is before `start` (or either is not a number).
+    /// Creates the loop from `start` to `end`.
+    ///
+    /// Returns `None` if `end` is before `start`, or either is not a number. See the
+    /// [type's example](Self#examples).
     #[must_use]
     pub fn new(start: T, end: T) -> Option<Self> {
         (start <= end).then_some(Self { start, end })
     }
 
-    /// Where the loop starts.
+    /// Returns where the loop starts.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn start(self) -> T {
         self.start
     }
 
-    /// Where the loop ends.
+    /// Returns where the loop ends.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn end(self) -> T {
         self.end
@@ -666,15 +852,14 @@ impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de
     }
 }
 
-/// The beats timeline of the transport (`HAS_BEATS_TIMELINE`): the song position, the start and number of
-/// the current bar and the loop.
+/// Where the song is, counted in beats.
 ///
-/// A position is a [`Beat`], which is a quarter note whatever the time signature. `events.h` says only
-/// "position in beats" (`song_pos_beats`) and "start pos of the current bar" (`bar_start`) and
-/// `fixedpoint.h` "beat time", and gives no unit; a beat is read as a quarter note, as VST3's
-/// `projectTimeMusic` (a `Beat` in `tutti_vst3` too) and clap-wrapper, which copies one to the other, do.
+/// It has the song position, the start and number of the current bar, and the loop
+/// (`HAS_BEATS_TIMELINE`).
 ///
 /// # Examples
+///
+/// Beat 9.5, in bar 2 (counted from 0) which starts at beat 8:
 ///
 /// ```
 /// use tutti_clap::{BeatsTimeline, LoopRange};
@@ -684,6 +869,14 @@ impl<'de, T: serde::Deserialize<'de> + PartialOrd + Copy> serde::Deserialize<'de
 ///     .with_loop_range(LoopRange::new(Beat::new(4.0), Beat::new(12.0)).unwrap());
 /// assert_eq!(timeline.bar_number, 2);
 /// ```
+///
+/// # Specification
+///
+/// A position is a [`Beat`], which is a quarter note whatever the time signature. `events.h` says
+/// only "position in beats" (`song_pos_beats`) and "start pos of the current bar" (`bar_start`),
+/// and `fixedpoint.h` "beat time", and none gives a unit. A beat is read as a quarter note, as
+/// VST3's `projectTimeMusic` (a `Beat` in `tutti_vst3` too) and clap-wrapper, which copies one to
+/// the other, do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -692,17 +885,20 @@ pub struct BeatsTimeline {
     pub position: Beat,
     /// The start of the current bar (`bar_start`).
     pub bar_start: Beat,
-    /// The number of the current bar, counted from 0 (`bar_number`). A host that does not know it sends 0.
+    /// The number of the current bar, counted from 0 (`bar_number`). A host that does not know it
+    /// sends 0.
     pub bar_number: i32,
-    /// The loop (`loop_start_beats`, `loop_end_beats`), valid while the transport's `loop_active` is set:
-    /// a transport sent with a range and without `loop_active` is refused, and a received one has a range
-    /// only while the loop is active.
+    /// The loop (`loop_start_beats`, `loop_end_beats`), valid while the transport's `loop_active`
+    /// is set: a transport sent with a range and without `loop_active` is refused, and a received
+    /// one has a range only while the loop is active.
     pub loop_range: Option<LoopRange<Beat>>,
 }
 
 impl BeatsTimeline {
-    /// A timeline at `position`, in the bar that starts at `bar_start` and is numbered `bar_number`, with no
-    /// loop range.
+    /// Creates a timeline at `position`, in the bar that starts at `bar_start` and is numbered
+    /// `bar_number`, with no loop.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(position: Beat, bar_start: Beat, bar_number: i32) -> Self {
         Self {
@@ -713,7 +909,9 @@ impl BeatsTimeline {
         }
     }
 
-    /// The timeline with `loop_range` set.
+    /// Returns the timeline with `loop_range` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_loop_range(mut self, loop_range: LoopRange<Beat>) -> Self {
         self.loop_range = Some(loop_range);
@@ -721,9 +919,13 @@ impl BeatsTimeline {
     }
 }
 
-/// The seconds timeline of the transport (`HAS_SECONDS_TIMELINE`): the song position and the loop.
+/// Where the song is, counted in seconds.
+///
+/// It has the song position and the loop (`HAS_SECONDS_TIMELINE`).
 ///
 /// # Examples
+///
+/// 2.5 seconds into the song, looping from second 1 to second 3:
 ///
 /// ```
 /// use tutti_clap::{LoopRange, SecondsTimeline};
@@ -739,13 +941,15 @@ impl BeatsTimeline {
 pub struct SecondsTimeline {
     /// The song position (`song_pos_seconds`).
     pub position: Seconds,
-    /// The loop (`loop_start_seconds`, `loop_end_seconds`), valid while the transport's `loop_active` is
-    /// set, as [`BeatsTimeline::loop_range`].
+    /// The loop (`loop_start_seconds`, `loop_end_seconds`), valid while the transport's
+    /// `loop_active` is set, as [`BeatsTimeline::loop_range`].
     pub loop_range: Option<LoopRange<Seconds>>,
 }
 
 impl SecondsTimeline {
-    /// A timeline at `position` with no loop range.
+    /// Creates a timeline at `position` with no loop.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(position: Seconds) -> Self {
         Self {
@@ -754,7 +958,9 @@ impl SecondsTimeline {
         }
     }
 
-    /// The timeline with `loop_range` set.
+    /// Returns the timeline with `loop_range` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_loop_range(mut self, loop_range: LoopRange<Seconds>) -> Self {
         self.loop_range = Some(loop_range);
@@ -769,45 +975,53 @@ pub enum TransportError {
     /// A position or a loop bound does not fit CLAP's 31-bit fixed point.
     #[error("a transport time: {0}")]
     Time(#[from] OutOfFixedRange),
-    /// A loop range is set while `loop_active` is not: a plugin reads the range only while the loop is
-    /// active (events.h), so it would be lost.
+    /// A loop range is set while `loop_active` is not: a plugin reads the range only while the loop
+    /// is active (events.h), so it would be lost.
     #[error("a transport has a loop range while its loop is not active")]
     LoopRangeWhileInactive,
 }
 
-/// The transport of a block (`clap_event_transport`): a field that is `None` is not valid, and the plugin is
-/// told so by its flag (`HAS_TEMPO`, `HAS_BEATS_TIMELINE`, `HAS_SECONDS_TIMELINE`, `HAS_TIME_SIGNATURE`).
+/// The play state of the song during a block: playing or not, tempo and position.
 ///
-/// The playing, recording, loop and pre-roll states are flags of their own. A position is a [`Beat`] or
-/// [`Seconds`] and travels as CLAP's 31-bit fixed point ([`BeatTime`](crate::BeatTime),
-/// [`SecTime`](crate::SecTime)):
-///
-/// - sending rounds to the nearest `1 / 2^31` (exact for a multiple of it, which a position read from a
-///   plugin always is) and refuses, with [`TransportError::Time`], a position that is not finite or does not
-///   fit an `i64` count (about 4.29 billion beats or seconds);
-/// - receiving is exact for a count of at most 2^53, and a transport event with a count past it is refused
-///   (the plugin's `try_push` answers `false`), never rounded. A plugin's event is also refused when a
-///   flagged tempo is not a positive finite number, a flagged `tempo_inc` is not finite, a flagged time
-///   signature has a zero number or a loop ends before it starts.
-///
-/// The fields of a flag that is not set are sent as 0 and ignored when received.
+/// The *transport* is what a sequencer's play, stop and loop buttons control. Give it to
+/// [`Process::transport`](crate::Process::transport). A field that is `None` is not valid, and the
+/// plugin is told so by its flag (`HAS_TEMPO`, `HAS_BEATS_TIMELINE`, `HAS_SECONDS_TIMELINE`,
+/// `HAS_TIME_SIGNATURE`).
 ///
 /// # Examples
+///
+/// Playing at 120 beats per minute in 4/4, at beat 9.5:
 ///
 /// ```
 /// use tutti_clap::{BeatsTimeline, SignatureNumber, Tempo, TimeSignature, Transport};
 /// use tutti_units::{Beat, Bpm};
 ///
+/// let four = SignatureNumber::new(4).unwrap();
 /// let transport = Transport::default()
 ///     .with_playing(true)
+///     .with_recording(false)
+///     .with_loop_active(false)
+///     .with_within_pre_roll(false)
 ///     .with_tempo(Tempo::new(Bpm::new(120.0).unwrap()))
-///     .with_beats(BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), 2))
-///     .with_time_signature(TimeSignature::new(
-///         SignatureNumber::new(4).unwrap(),
-///         SignatureNumber::new(4).unwrap(),
-///     ));
+///     .with_time_signature(TimeSignature::new(four, four))
+///     .with_beats(BeatsTimeline::new(Beat::new(9.5), Beat::new(8.0), 2));
 /// assert!(transport.seconds.is_none());
 /// ```
+///
+/// # Rounding
+///
+/// A position travels as CLAP's fixed point with 31 bits after the point
+/// ([`BeatTime`](crate::BeatTime), [`SecTime`](crate::SecTime)).
+///
+/// - Sending rounds to the nearest `1 / 2^31` (exact for a multiple of it, which a position read
+///   from a plugin always is). A position that is not finite, or does not fit an `i64` count (about
+///   4.29 billion beats or seconds), is refused with [`TransportError::Time`].
+/// - Receiving is exact for a count of at most 2^53. A transport event with a count past it is
+///   refused (the plugin's `try_push` answers `false`), never rounded.
+///
+/// A plugin's event is also refused when a flagged tempo is not a positive finite number, a flagged
+/// `tempo_inc` is not finite, a flagged time signature has a zero number, or a loop ends before it
+/// starts. The fields of a flag that is not set are sent as 0 and ignored when received.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -831,56 +1045,72 @@ pub struct Transport {
 }
 
 impl Transport {
-    /// The transport with `playing` set.
+    /// Returns the transport with `playing` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_playing(mut self, playing: bool) -> Self {
         self.playing = playing;
         self
     }
 
-    /// The transport with `recording` set.
+    /// Returns the transport with `recording` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_recording(mut self, recording: bool) -> Self {
         self.recording = recording;
         self
     }
 
-    /// The transport with `loop_active` set.
+    /// Returns the transport with `loop_active` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_loop_active(mut self, loop_active: bool) -> Self {
         self.loop_active = loop_active;
         self
     }
 
-    /// The transport with `within_pre_roll` set.
+    /// Returns the transport with `within_pre_roll` set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_within_pre_roll(mut self, within_pre_roll: bool) -> Self {
         self.within_pre_roll = within_pre_roll;
         self
     }
 
-    /// The transport with `tempo` set.
+    /// Returns the transport with the tempo set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_tempo(mut self, tempo: Tempo) -> Self {
         self.tempo = Some(tempo);
         self
     }
 
-    /// The transport with `time_signature` set.
+    /// Returns the transport with the time signature set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_time_signature(mut self, time_signature: TimeSignature) -> Self {
         self.time_signature = Some(time_signature);
         self
     }
 
-    /// The transport with `beats` set.
+    /// Returns the transport with the beats timeline set.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_beats(mut self, beats: BeatsTimeline) -> Self {
         self.beats = Some(beats);
         self
     }
 
-    /// The transport with `seconds` set.
+    /// Returns the transport with the seconds timeline set.
+    ///
+    /// See [`SecondsTimeline`] for an example.
     #[must_use]
     pub const fn with_seconds(mut self, seconds: SecondsTimeline) -> Self {
         self.seconds = Some(seconds);
@@ -888,8 +1118,22 @@ impl Transport {
     }
 }
 
-/// A MIDI 1.0 event (`clap_event_midi`): one whole message, `data[0]` a status byte, the bytes past the
-/// message's length 0.
+/// One MIDI 1.0 message, such as a note or a pedal move.
+///
+/// *MIDI* is the standard way instruments exchange such messages. This is `clap_event_midi`: one
+/// whole message, `data[0]` a status byte, and the bytes past the message's length 0.
+///
+/// # Examples
+///
+/// A Program Change (switch to sound 7) on port 1:
+///
+/// ```
+/// use tutti_clap::{Midi, PortIndex};
+///
+/// let port = PortIndex::new(1).unwrap();
+/// let event = Midi::new(port, [0xC3, 7, 0]);
+/// assert!(event.message().is_some());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -901,7 +1145,9 @@ pub struct Midi {
 }
 
 impl Midi {
-    /// The event for the bytes `data` on the note port `port_index`.
+    /// Creates the event for the bytes `data` on note port `port_index`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(port_index: PortIndex, data: [u8; 3]) -> Self {
         Self { port_index, data }
@@ -909,8 +1155,8 @@ impl Midi {
 }
 
 impl Midi {
-    /// The event for a MIDI 1.0 message, padded with zeros, or `None` for a SysEx byte (a whole SysEx is a
-    /// [`MidiSysex`]).
+    /// The event for a MIDI 1.0 message, padded with zeros, or `None` for a SysEx byte (a whole
+    /// SysEx is a [`MidiSysex`]).
     ///
     /// # Examples
     ///
@@ -933,16 +1179,28 @@ impl Midi {
         Some(Self { port_index, data })
     }
 
-    /// The message, read by its status byte's length; the bytes past it are ignored. `None` when `data[0]`
-    /// is not a status byte that starts a message.
+    /// The message, read by its status byte's length; the bytes past it are ignored. `None` when
+    /// `data[0]` is not a status byte that starts a message.
     #[must_use]
     pub fn message(&self) -> Option<Message> {
         tutti_midi1::data_format::parse_exact(&self.data)
     }
 }
 
-/// A SysEx event (`clap_event_midi_sysex`): the whole message, `0xF0` first and `0xF7` last, and the bytes
-/// borrowed from the caller or from an [`OutEvents`](crate::OutEvents).
+/// A System Exclusive message: a MIDI message of any length with a maker's own data.
+///
+/// The bytes are the whole message, `0xF0` first and `0xF7` last, borrowed from the caller or from
+/// an [`OutEvents`](crate::OutEvents).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_clap::{MidiSysex, PortIndex};
+///
+/// let bytes = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]; // identity request
+/// let event = MidiSysex::new(PortIndex::new(0).unwrap(), &bytes);
+/// assert_eq!(event.buffer.len(), 6);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct MidiSysex<'a> {
@@ -953,14 +1211,31 @@ pub struct MidiSysex<'a> {
 }
 
 impl<'a> MidiSysex<'a> {
-    /// The event for the message `buffer`, `F0 .. F7`, on the note port `port_index`.
+    /// Creates the event for the message `buffer`, `F0 .. F7`, on note port `port_index`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(port_index: PortIndex, buffer: &'a [u8]) -> Self {
         Self { port_index, buffer }
     }
 }
 
-/// A MIDI 2.0 event (`clap_event_midi2`): one UMP, four words.
+/// One MIDI 2.0 message, as a Universal MIDI Packet (UMP) of up to four words.
+///
+/// This is `clap_event_midi2`.
+///
+/// # Examples
+///
+/// A note-on in the MIDI 1.0 form of a UMP (one word), for key 60:
+///
+/// ```
+/// use tutti_clap::{Midi2, PortIndex};
+///
+/// let port = PortIndex::new(0).unwrap();
+/// let event = Midi2::new(port, [0x2090_3C7F, 0, 0, 0]);
+/// let ump = event.ump().expect("the words past the packet's size are zero");
+/// assert_eq!(Midi2::from_ump(port, ump), event);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -972,7 +1247,9 @@ pub struct Midi2 {
 }
 
 impl Midi2 {
-    /// The event for the packet words `data` on the note port `port_index`.
+    /// Creates the event for the packet words `data` on note port `port_index`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(port_index: PortIndex, data: [u32; 4]) -> Self {
         Self { port_index, data }
@@ -980,7 +1257,9 @@ impl Midi2 {
 }
 
 impl Midi2 {
-    /// The event for a UMP.
+    /// Creates the event for a UMP.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub fn from_ump(port_index: PortIndex, ump: Ump) -> Self {
         Self {
@@ -1002,13 +1281,18 @@ impl Midi2 {
 /// The event spaces [`RawEvent::new`] refuses: the draft extensions' typed events own them.
 const RESERVED_SPACES: [u16; 2] = [1, 2];
 
-/// An event of another space, or of a type this crate does not decode: its header's ids and its payload,
-/// the bytes after the header.
+/// An event this crate has no type for: its ids and its bytes.
 ///
-/// Core-space (`space_id == 0`) events a host sends are the typed [`EventBody`] variants, never a raw one:
-/// [`new`](Self::new) refuses that space, so a raw event cannot carry a pointer the binding does not own
-/// (a parameter cookie). Events a plugin sends in the core space that this crate does not decode come back
-/// as `RawEvent`s, and cannot be sent again.
+/// CLAP groups events into *spaces*, so that others can add their own. A raw event is one of
+/// another space, or of a type this crate does not decode: its header's ids and the bytes after the
+/// header.
+///
+/// # Specification
+///
+/// A host sends core-space (`space_id == 0`) events as the typed [`EventBody`] variants, never as
+/// raw ones: [`new`](Self::new) refuses that space, so a raw event cannot carry a pointer the
+/// binding does not own (a parameter cookie). Core-space events a plugin sends that this crate does
+/// not decode come back as `RawEvent`s, and cannot be sent again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RawEvent<'a> {
     space_id: u16,
@@ -1017,8 +1301,10 @@ pub struct RawEvent<'a> {
 }
 
 impl<'a> RawEvent<'a> {
-    /// A raw event of `space_id` and `type_id`, or `None` for the core space (`space_id == 0`) and for spaces
-    /// 1 and 2, which the draft extensions own (with or without the `unstable-drafts` feature).
+    /// Creates a raw event of `space_id` and `type_id`.
+    ///
+    /// Returns `None` for the core space (`space_id == 0`) and for spaces 1 and 2, which the draft
+    /// extensions own (with or without the `unstable-drafts` feature).
     ///
     /// # Examples
     ///
@@ -1051,19 +1337,19 @@ impl<'a> RawEvent<'a> {
         }
     }
 
-    /// The event space.
+    /// Returns the event space.
     #[must_use]
     pub fn space_id(&self) -> u16 {
         self.space_id
     }
 
-    /// The type within the space.
+    /// Returns the type within the space.
     #[must_use]
     pub fn type_id(&self) -> u16 {
         self.type_id
     }
 
-    /// The bytes after the event header.
+    /// Returns the bytes after the event header.
     #[must_use]
     pub fn payload(&self) -> &'a [u8] {
         self.payload
@@ -1110,7 +1396,114 @@ pub enum EventBody<'a> {
     Raw(RawEvent<'a>),
 }
 
-/// An event: its flags and what it is. The header's time is the offset the event travels with.
+/// One thing to tell a plugin, or one thing it told you: a note, a parameter change, a MIDI
+/// message.
+///
+/// The *body* says what it is and the flags add detail. An event has no time of its own: it travels
+/// as [`Timed<Event>`](tutti_events::Timed), whose offset is its frame within the block.
+///
+/// # Examples
+///
+/// A live parameter change at frame 10 of a block:
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, EventFlags, ParamValue};
+/// use tutti_clap::tutti_events::Timed;
+/// use tutti_clap::tutti_units::Samples;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// let body = EventBody::ParamValue(ParamValue::new(ParamId::new(3), 0.25));
+/// let event = Event::new(body).with_flags(EventFlags::IS_LIVE);
+/// let timed = Timed::new(Samples::new(10), event);
+/// assert_eq!(timed.value.flags, EventFlags::IS_LIVE);
+/// ```
+///
+/// # A block's events
+///
+/// The input events of a block are a slice of [`Timed<Event>`](tutti_events::Timed) that
+/// `tutti_events::Events::new(&items, frames)` checks is sorted and inside the block. Pass it with
+/// [`Process::in_events`](crate::Process::in_events). What the plugin sends back is read with
+/// [`OutEvents::iter`](crate::OutEvents::iter). Events are typed (`NoteOn`, `ParamValue`, `Midi`,
+/// ...); an event of a space the crate does not know is a [`RawEvent`]. Ranges CLAP states (a
+/// velocity, a pan, a note id) are range-checked types: building one outside its range is not
+/// possible.
+///
+/// ```
+/// use tutti_clap::{Event, EventBody, ParamValue};
+/// use tutti_clap::tutti_events::{Events, Timed};
+/// use tutti_clap::tutti_units::Samples;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// let items = [Timed::new(
+///     Samples::new(0),
+///     Event::from(ParamValue::new(ParamId::new(3), 0.25)),
+/// )];
+/// let events = Events::new(&items, Samples::new(32))?;
+/// assert_eq!(events.len(), 1);
+/// # Ok::<(), tutti_clap::tutti_events::EventsError>(())
+/// ```
+///
+/// An event's header time is the offset of the [`Timed`](tutti_events::Timed) it travels in, so an
+/// `Event` is only its flags and its body.
+///
+/// # Building a block's events without allocating
+///
+/// The audio thread must not allocate, so a block's list is not a `Vec` made per block. Allocate
+/// one list with the thread, with room for the most events a block takes (the same number the
+/// activation reserved in its [`EventCapacity`]), and reuse it: `clear` keeps the room, and pushing
+/// below it allocates nothing. The main thread reaches the audio thread through a bounded queue
+/// that was allocated before the first block: any wait-free or lock-free queue that never allocates
+/// when it pushes or pops (a bounded `std::sync::mpsc::sync_channel` as below; an SPSC ring such as
+/// `rtrb` is the usual choice in production). A full queue refuses the push and gives the change
+/// back: the main thread retries or counts it, and never waits.
+///
+/// ```
+/// use std::sync::mpsc::{self, Receiver};
+/// use tutti_clap::{Event, EventBody, ParamValue};
+/// use tutti_clap::tutti_events::{Events, EventsError, Timed};
+/// use tutti_clap::tutti_units::Samples;
+/// use tutti_clap::tutti_param::ParamId;
+///
+/// /// What the main thread sends: a change and the frame of the block it should land on, in time order.
+/// struct Change {
+///     frame: usize,
+///     id: ParamId,
+///     value: f64,
+/// }
+///
+/// /// Fills `items` (allocated once, with its capacity) from the queue, without allocating.
+/// fn fill(items: &mut Vec<Timed<Event<'static>>>, queue: &Receiver<Change>, frames: usize) {
+///     items.clear();
+///     while items.len() < items.capacity() {
+///         let Ok(change) = queue.try_recv() else { break };
+///         // Past the block's end the change lands on its last frame; a later change never sorts before it.
+///         let at = Samples::new(change.frame.min(frames - 1));
+///         items.push(Timed::new(
+///             at,
+///             Event::from(ParamValue::new(change.id, change.value)),
+///         ));
+///     }
+/// }
+///
+/// # fn main() -> Result<(), EventsError> {
+/// let (to_audio, queue) = mpsc::sync_channel(64); // allocated here, on the main thread
+/// let mut items = Vec::with_capacity(16); // allocated with the audio thread
+///
+/// // Main thread: `try_send` never waits; a full queue gives the change back.
+/// let change = Change { frame: 10, id: ParamId::new(3), value: 0.25 };
+/// assert!(to_audio.try_send(change).is_ok());
+///
+/// // Audio thread, each block:
+/// fill(&mut items, &queue, 64);
+/// let events = Events::new(&items, Samples::new(64))?;
+/// assert_eq!(events.len(), 1);
+/// // ... `Process::<f32>::new(frames).in_events(events)`
+/// # Ok(())
+/// # }
+/// ```
+///
+/// [`examples/clap_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-clap/examples/clap_realtime_host.rs)
+/// runs this beside a real audio thread.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Event<'a> {
@@ -1121,7 +1514,9 @@ pub struct Event<'a> {
 }
 
 impl<'a> Event<'a> {
-    /// An event with no flags.
+    /// Creates an event with no flags.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(body: EventBody<'a>) -> Self {
         Self {
@@ -1130,7 +1525,9 @@ impl<'a> Event<'a> {
         }
     }
 
-    /// The event with `flags`.
+    /// Returns the event with `flags`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn with_flags(mut self, flags: EventFlags) -> Self {
         self.flags = flags;
@@ -1291,8 +1688,22 @@ impl<'a> From<crate::ext::tuning::TuningEvent> for Event<'a> {
     }
 }
 
-/// How many events, and how many bytes of raw events, one `process` takes: reserved at
-/// [`activate`](crate::Plugin::activate), so the audio thread allocates nothing.
+/// How many events one `process` call may take, fixed when the plugin is activated.
+///
+/// The memory for them is reserved at [`activate`](crate::Plugin::activate), so that the audio
+/// thread allocates nothing.
+///
+/// # Examples
+///
+/// Room for 64 events and 4 KiB of raw payloads; the default is 2048 events and 64 KiB:
+///
+/// ```
+/// use tutti_clap::EventCapacity;
+///
+/// let small = EventCapacity::new(64, 4096);
+/// assert_eq!((small.count, small.raw_bytes), (64, 4096));
+/// assert_eq!(EventCapacity::default(), EventCapacity::new(2048, 64 * 1024));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1304,7 +1715,10 @@ pub struct EventCapacity {
 }
 
 impl EventCapacity {
-    /// Room for `count` input events and `raw_bytes` bytes of raw event payloads in one `process`.
+    /// Creates a capacity of `count` input events and `raw_bytes` bytes of raw event payloads in
+    /// one `process`.
+    ///
+    /// See the [type's example](Self#examples).
     #[must_use]
     pub const fn new(count: usize, raw_bytes: usize) -> Self {
         Self { count, raw_bytes }
