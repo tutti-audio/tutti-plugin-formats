@@ -1,6 +1,7 @@
-//! Private: VST 3's text. `String128` is UTF-16 (`TChar`), read up to the first NUL or its 128 units; the
-//! `char8` fields of a class are UTF-8, bounded by the field's size. Text that is not text (an unpaired
-//! surrogate, bytes that are not UTF-8) is the plugin breaking the spec: it is reported, never repaired.
+//! Private: VST 3's text. `String128` is UTF-16 (`TChar`), read up to the first NUL or its 128
+//! units; the `char8` fields of a class are UTF-8, bounded by the field's size. Text that is not
+//! text (an unpaired surrogate, bytes that are not UTF-8) is the plugin breaking the spec: it is
+//! reported, never repaired.
 
 use std::ffi::c_char;
 
@@ -21,7 +22,8 @@ pub(crate) fn field(
     utf16(units).ok_or_else(|| crate::error::Error::malformed(operation, reason))
 }
 
-/// The text of the `char8` array `bytes` up to the first NUL (or all of it), or `None` when it is not UTF-8.
+/// The text of the `char8` array `bytes` up to the first NUL (or all of it), or `None` when it is
+/// not UTF-8.
 pub(crate) fn utf8(bytes: &[c_char]) -> Option<String> {
     // `c_char` is `i8` on some targets and `u8` on others.
     #[allow(clippy::unnecessary_cast)]
@@ -46,7 +48,8 @@ pub(crate) fn to_string128(text: &str) -> [u16; 128] {
     out
 }
 
-/// The units of `text`, read by length (never to a terminator), or `None` for an unpaired surrogate.
+/// The units of `text`, read by length (never to a terminator), or `None` for an unpaired
+/// surrogate.
 ///
 /// # Safety
 ///

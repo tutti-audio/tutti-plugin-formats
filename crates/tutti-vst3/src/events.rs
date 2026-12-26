@@ -16,7 +16,23 @@ use tutti_units::{
     Amplitude, Beat, Normalized, RoundFrom, Samples, Semitones, TryRoundFrom, Unit, Velocity,
 };
 
-/// An event channel: a bus's `channelCount` is not capped at 16, so the channel is a bus channel.
+/// A channel of an event bus, on which notes are sent.
+///
+/// An *event* is something that happens at a moment, such as a note starting. An event bus may have
+/// more than the 16 channels MIDI has, so the channel is a plain `u16`.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::BusChannel;
+///
+/// let third = BusChannel::new(2);
+/// assert_eq!(third.get(), 2);
+/// assert_eq!(third.to_string(), "channel 2");
+/// assert!(third.midi().is_some());
+/// // Channel 16 has no MIDI channel: they are counted from 0 to 15.
+/// assert!(BusChannel::new(16).midi().is_none());
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
@@ -29,29 +45,47 @@ impl fmt::Display for BusChannel {
 }
 
 impl BusChannel {
-    /// The channel `n` of a bus: every `u16` is one (whether the bus has it is checked at `process`).
+    /// Creates channel `n` of a bus.
+    ///
+    /// Every `u16` is a channel. Whether the bus has it is checked at
+    /// [`process`](crate::Processing::process). See [`BusChannel`] for an example.
     #[must_use]
     pub const fn new(n: u16) -> Self {
         Self(n)
     }
 
-    /// The channel number.
+    /// Returns the channel number.
+    ///
+    /// See [`BusChannel`] for an example.
     #[must_use]
     pub const fn get(self) -> u16 {
         self.0
     }
 
-    /// The channel as a MIDI channel, for a channel below 16.
+    /// Returns the channel as a MIDI channel, or `None` for a channel of 16 or more.
+    ///
+    /// See [`BusChannel`] for an example.
     #[must_use]
     pub fn midi(self) -> Option<MidiChannel> {
         u8::try_from(self.0).ok().and_then(MidiChannel::new)
     }
 }
 
-/// A note's id (`NoteId`): the plugin refers to a sounding note by it.
+/// A note's id, by which a plugin refers to one sounding note (`NoteId`).
 ///
-/// `-1` is no id. The range `-10000..=-1000` is the plugin's own: an output event may carry one, an input
-/// event may not.
+/// `-1` means no id, and is refused. The range `-10000..=-1000` is the plugin's own: an event the
+/// plugin writes may use it, an event the host sends may not.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::NoteId;
+///
+/// assert!(NoteId::new(-1).is_none());
+/// assert!(!NoteId::new(7).ok_or("id")?.is_plugin_range());
+/// assert!(NoteId::new(-5000).ok_or("id")?.is_plugin_range());
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(what = "any number but -1, which is no id", valid = |raw| raw != -1))]
 #[unit(Serde(feature = "serde"))]
@@ -64,7 +98,9 @@ impl fmt::Display for NoteId {
 }
 
 impl NoteId {
-    /// Whether the id is in the range the plugin keeps for itself.
+    /// Returns `true` if the id is in the range the plugin keeps for itself, `-10000..=-1000`.
+    ///
+    /// See [`NoteId`] for an example.
     #[must_use]
     pub const fn is_plugin_range(self) -> bool {
         self.0 >= -10000 && self.0 <= -1000
@@ -75,7 +111,20 @@ pub(crate) fn note_id_raw(id: Option<NoteId>) -> i32 {
     id.map_or(-1, NoteId::get)
 }
 
-/// The id of a note expression type (`NoteExpressionTypeID`); `kInvalidTypeID` is `None`.
+/// Which note expression a value is for (`NoteExpressionTypeID`).
+///
+/// A *note expression* changes one sounding note, such as its loudness or pitch, without touching
+/// the others. `kInvalidTypeID` is not a value of this type.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::NoteExpressionTypeId;
+///
+/// assert!(!NoteExpressionTypeId::VOLUME.is_custom());
+/// assert!(NoteExpressionTypeId::new(100_000).ok_or("id")?.is_custom());
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(min = 0, max = 4294967294))]
 #[unit(Serde(feature = "serde"))]
@@ -88,8 +137,10 @@ impl fmt::Display for NoteExpressionTypeId {
 }
 
 impl NoteExpressionTypeId {
-    /// Whether the id is one the plugin made up (`kCustomStart` to `kCustomEnd`, 100000 to 200000), not one
-    /// of the SDK's types.
+    /// Returns `true` if the plugin made the id up, rather than it being one of the SDK's types.
+    ///
+    /// That is the range `kCustomStart` to `kCustomEnd`, 100000 to 200000. See
+    /// [`NoteExpressionTypeId`] for an example.
     #[must_use]
     pub const fn is_custom(self) -> bool {
         self.0 >= 100_000 && self.0 <= 200_000
@@ -114,7 +165,7 @@ impl NoteExpressionTypeId {
 }
 
 bitflags! {
-    /// `Event::flags`.
+    /// Properties of an event (`Event::flags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct EventFlags: u16 {
@@ -127,8 +178,21 @@ bitflags! {
     }
 }
 
-/// A note's tuning in cents (`1.0` is one cent up, `-1.0` one down): any finite number a 32-bit float holds, as
-/// `ivstevents.h` gives no range.
+/// How far a note is detuned, in cents (hundredths of a semitone).
+///
+/// `1.0` is one cent up and `-1.0` one cent down. Any finite number a 32-bit float can hold is
+/// accepted, since `ivstevents.h` gives no range.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::Tuning;
+///
+/// assert_eq!(Tuning::new(-50.0).ok_or("tuning")?.to_string(), "-50 cents");
+/// assert!(Tuning::new(f64::INFINITY).is_none());
+/// assert_eq!(Tuning::ZERO.get(), 0.0);
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Unit)]
 #[unit(range(what = "finite and within a 32-bit float", valid = |raw| raw.is_finite() && raw.abs() <= f32::MAX as f64))]
 #[unit(Serde(feature = "serde"))]
@@ -146,6 +210,40 @@ impl fmt::Display for Tuning {
 }
 
 /// A note starts (`NoteOnEvent`).
+///
+/// *Velocity* is how hard the key was struck.
+///
+/// # Examples
+///
+/// Middle C starting, then easing, then ending:
+///
+/// ```
+/// use tutti_vst3::{BusChannel, NoteId, NoteOff, NoteOn, PolyPressure, Tuning};
+/// use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_vst3::tutti_units::{Normalized, Samples, Velocity};
+///
+/// let channel = BusChannel::new(0);
+/// let middle_c = NoteNumber::new(60).ok_or("note")?;
+/// let id = NoteId::new(1).ok_or("id")?;
+/// let cents = Tuning::new(5.0).ok_or("tuning")?;
+///
+/// let on = NoteOn::new(channel, middle_c, Velocity::new(0.8).ok_or("velocity")?)
+///     .with_note_id(id)
+///     .with_tuning(cents)
+///     .with_length(Samples::new(48_000));
+/// assert_eq!(on.note_id, Some(id));
+/// assert_eq!(on.length, Samples::new(48_000));
+///
+/// let pressure = PolyPressure::new(channel, middle_c, Normalized::new(0.5).ok_or("pressure")?)
+///     .with_note_id(id);
+/// assert_eq!(pressure.note_id, on.note_id);
+///
+/// let off = NoteOff::new(channel, middle_c, Velocity::new(0.0).ok_or("velocity")?)
+///     .with_note_id(id)
+///     .with_tuning(cents);
+/// assert_eq!(off.tuning, on.tuning);
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -158,14 +256,17 @@ pub struct NoteOn {
     pub tuning: Tuning,
     /// The velocity.
     pub velocity: Velocity,
-    /// The note's length in samples, `0` when unknown. A length above `i32::MAX` is refused at `process`.
+    /// The note's length in samples, `0` when unknown. A length above `i32::MAX` is refused at
+    /// `process`.
     pub length: Samples,
     /// The id the note-off and the expressions name.
     pub note_id: Option<NoteId>,
 }
 
 impl NoteOn {
-    /// A note on at `velocity`, no tuning, unknown length, no id.
+    /// Creates a note start with no tuning, an unknown length and no id.
+    ///
+    /// See [`NoteOn`] for an example.
     #[must_use]
     pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: Velocity) -> Self {
         Self {
@@ -178,21 +279,21 @@ impl NoteOn {
         }
     }
 
-    /// The note's id.
+    /// Sets the note's id. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_note_id(mut self, id: NoteId) -> Self {
         self.note_id = Some(id);
         self
     }
 
-    /// The note's tuning.
+    /// Sets the note's tuning. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
     }
 
-    /// The note's length in samples.
+    /// Sets the note's length in samples. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_length(mut self, length: Samples) -> Self {
         self.length = length;
@@ -200,7 +301,7 @@ impl NoteOn {
     }
 }
 
-/// A note ends (`NoteOffEvent`).
+/// A note ends (`NoteOffEvent`). See [`NoteOn`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -218,7 +319,7 @@ pub struct NoteOff {
 }
 
 impl NoteOff {
-    /// A note off at `velocity`.
+    /// Creates a note end at the release velocity `velocity`. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn new(channel: BusChannel, pitch: NoteNumber, velocity: Velocity) -> Self {
         Self {
@@ -230,14 +331,14 @@ impl NoteOff {
         }
     }
 
-    /// The tuning.
+    /// Sets the tuning. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
     }
 
-    /// The id of the note.
+    /// Sets the id of the note that ends. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_note_id(mut self, id: NoteId) -> Self {
         self.note_id = Some(id);
@@ -245,7 +346,7 @@ impl NoteOff {
     }
 }
 
-/// Pressure on one note (`PolyPressureEvent`).
+/// How hard one pressed key is pushed (`PolyPressureEvent`). See [`NoteOn`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -261,7 +362,7 @@ pub struct PolyPressure {
 }
 
 impl PolyPressure {
-    /// Pressure on a note.
+    /// Creates a pressure event for a note. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn new(channel: BusChannel, pitch: NoteNumber, pressure: Normalized) -> Self {
         Self {
@@ -272,7 +373,7 @@ impl PolyPressure {
         }
     }
 
-    /// The id of the note.
+    /// Sets the id of the note. See [`NoteOn`] for an example.
     #[must_use]
     pub const fn with_note_id(mut self, id: NoteId) -> Self {
         self.note_id = Some(id);
@@ -291,7 +392,43 @@ pub enum DataKind {
     Other(u32),
 }
 
-/// A note expression's value (`NoteExpressionValueEvent`).
+/// A change to one note, such as its loudness or pitch (`NoteExpressionValueEvent`).
+///
+/// The value is normalized, from 0 to 1. What it means depends on which expression it is. The
+/// constructors [`volume`](Self::volume), [`pan`](Self::pan) and [`tuning`](Self::tuning) take a
+/// value in the expression's own scale.
+///
+/// # Examples
+///
+/// Making one note louder and panning it:
+///
+/// ```
+/// use tutti_vst3::{ExpressionPan, ExpressionTuning, ExpressionVolume};
+/// use tutti_vst3::{NoteExpression, NoteExpressionTypeId, NoteId};
+/// use tutti_vst3::tutti_units::Normalized;
+///
+/// let note = NoteId::new(1);
+/// let volume = ExpressionVolume::new(0.25).ok_or("volume")?; // 0 dB
+/// let pan = ExpressionPan::new(1.0).ok_or("pan")?; // hard right
+/// let tuning = ExpressionTuning::new(0.5).ok_or("tuning")?; // no change
+///
+/// let louder = NoteExpression::volume(note, volume);
+/// assert_eq!(louder.type_id, NoteExpressionTypeId::VOLUME);
+/// assert_eq!(louder.volume_value(), Some(volume));
+/// assert_eq!(louder.pan_value(), None);
+/// assert_eq!(NoteExpression::pan(note, pan).pan_value(), Some(pan));
+/// assert_eq!(NoteExpression::tuning(note, tuning).tuning_value(), Some(tuning));
+///
+/// // These three have no scale in the header: the value passes as it is.
+/// let half = Normalized::new(0.5).ok_or("value")?;
+/// assert_eq!(NoteExpression::vibrato(note, half).value, half);
+/// assert_eq!(NoteExpression::expression(note, half).type_id, NoteExpressionTypeId::EXPRESSION);
+/// assert_eq!(NoteExpression::brightness(note, half).type_id, NoteExpressionTypeId::BRIGHTNESS);
+///
+/// let raw = NoteExpression::new(NoteExpressionTypeId::VIBRATO, note, half);
+/// assert_eq!(raw, NoteExpression::vibrato(note, half));
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -305,7 +442,7 @@ pub struct NoteExpression {
 }
 
 impl NoteExpression {
-    /// An expression value for a note.
+    /// Creates a value of expression `type_id` for a note. See [`NoteExpression`] for an example.
     #[must_use]
     pub const fn new(
         type_id: NoteExpressionTypeId,
@@ -319,57 +456,66 @@ impl NoteExpression {
         }
     }
 
-    /// A volume expression for a note.
+    /// Creates a volume expression for a note. See [`NoteExpression`] for an example.
     #[must_use]
     pub const fn volume(note: Option<NoteId>, value: ExpressionVolume) -> Self {
         Self::new(NoteExpressionTypeId::VOLUME, note, value.normalized())
     }
 
-    /// A pan expression for a note.
+    /// Creates a pan (left to right) expression for a note. See [`NoteExpression`] for an example.
     #[must_use]
     pub const fn pan(note: Option<NoteId>, value: ExpressionPan) -> Self {
         Self::new(NoteExpressionTypeId::PAN, note, value.normalized())
     }
 
-    /// A tuning expression for a note.
+    /// Creates a tuning expression for a note. See [`NoteExpression`] for an example.
     #[must_use]
     pub const fn tuning(note: Option<NoteId>, value: ExpressionTuning) -> Self {
         Self::new(NoteExpressionTypeId::TUNING, note, value.normalized())
     }
 
-    /// A vibrato expression for a note: the header gives it no scale, so the value is the wire's.
+    /// Creates a vibrato expression for a note.
+    ///
+    /// The header gives it no scale, so the value is passed as it is. See [`NoteExpression`] for an
+    /// example.
     #[must_use]
     pub const fn vibrato(note: Option<NoteId>, value: Normalized) -> Self {
         Self::new(NoteExpressionTypeId::VIBRATO, note, value)
     }
 
-    /// An expression expression for a note: the header gives it no scale, so the value is the wire's.
+    /// Creates an "expression" expression for a note.
+    ///
+    /// The header gives it no scale, so the value is passed as it is. See [`NoteExpression`] for an
+    /// example.
     #[must_use]
     pub const fn expression(note: Option<NoteId>, value: Normalized) -> Self {
         Self::new(NoteExpressionTypeId::EXPRESSION, note, value)
     }
 
-    /// A brightness expression for a note: the header gives it no scale, so the value is the wire's.
+    /// Creates a brightness expression for a note.
+    ///
+    /// The header gives it no scale, so the value is passed as it is. See [`NoteExpression`] for an
+    /// example.
     #[must_use]
     pub const fn brightness(note: Option<NoteId>, value: Normalized) -> Self {
         Self::new(NoteExpressionTypeId::BRIGHTNESS, note, value)
     }
 
-    /// The volume, when this is a volume expression.
+    /// Returns the volume, if this is a volume expression.
     #[must_use]
     pub fn volume_value(&self) -> Option<ExpressionVolume> {
         (self.type_id == NoteExpressionTypeId::VOLUME)
             .then(|| ExpressionVolume::from_normalized(self.value))
     }
 
-    /// The pan, when this is a pan expression.
+    /// Returns the pan, if this is a pan expression.
     #[must_use]
     pub fn pan_value(&self) -> Option<ExpressionPan> {
         (self.type_id == NoteExpressionTypeId::PAN)
             .then(|| ExpressionPan::from_normalized(self.value))
     }
 
-    /// The tuning, when this is a tuning expression.
+    /// Returns the tuning, if this is a tuning expression.
     #[must_use]
     pub fn tuning_value(&self) -> Option<ExpressionTuning> {
         (self.type_id == NoteExpressionTypeId::TUNING)
@@ -377,11 +523,11 @@ impl NoteExpression {
     }
 }
 
-/// A volume note expression as the wire carries it (`kVolumeTypeID`): `0` is silence, `0.25` is 0 dB and `1` is
-/// +12 dB, `plain = 20 * log10(4 * norm)` (`ivstnoteexpression.h`).
+/// A volume note expression as the wire carries it (`kVolumeTypeID`): `0` is silence, `0.25` is 0
+/// dB and `1` is +12 dB, `plain = 20 * log10(4 * norm)` (`ivstnoteexpression.h`).
 ///
-/// It converts to and from [`Amplitude`] (`norm = amplitude / 4`); an amplitude above 4 (+12 dB) does not fit
-/// and is refused, never clamped.
+/// It converts to and from [`Amplitude`] (`norm = amplitude / 4`); an amplitude above 4 (+12 dB)
+/// does not fit and is refused, never clamped.
 ///
 /// # Examples
 ///
@@ -400,7 +546,8 @@ pub struct ExpressionVolume(f64);
 
 /// A pan note expression as the wire carries it (`kPanTypeID`): `0` left, `0.5` centre, `1` right.
 ///
-/// It converts to and from [`tutti_units::Pan`] (`-1..=1`) with [`RoundFrom`]: `norm = (pan + 1) / 2`.
+/// It converts to and from [`tutti_units::Pan`] (`-1..=1`) with [`RoundFrom`]:
+/// `norm = (pan + 1) / 2`.
 ///
 /// # Examples
 ///
@@ -416,11 +563,11 @@ pub struct ExpressionVolume(f64);
 #[unit(Serde(feature = "serde"))]
 pub struct ExpressionPan(f64);
 
-/// A tuning note expression as the wire carries it (`kTuningTypeID`): `0` is 120 semitones down, `0.5` none and
-/// `1` is 120 semitones up, `plain = 240 * (norm - 0.5)`.
+/// A tuning note expression as the wire carries it (`kTuningTypeID`): `0` is 120 semitones down,
+/// `0.5` none and `1` is 120 semitones up, `plain = 240 * (norm - 0.5)`.
 ///
-/// It converts to and from [`Semitones`] (`norm = (semitones + 120) / 240`); a value beyond ±120 semitones, or
-/// NaN, does not fit and is refused, never clamped.
+/// It converts to and from [`Semitones`] (`norm = (semitones + 120) / 240`); a value beyond ±120
+/// semitones, or NaN, does not fit and is refused, never clamped.
 ///
 /// # Examples
 ///
@@ -536,7 +683,24 @@ impl RoundFrom<ExpressionTuning> for Semitones {
     }
 }
 
-/// A chord the host plays (`ChordEvent`); not the transport's chord.
+/// A chord the host is playing (`ChordEvent`).
+///
+/// This is an event in a block. The transport's chord is [`TransportChord`].
+///
+/// # Examples
+///
+/// C major with E in the bass:
+///
+/// ```
+/// use tutti_vst3::ChordEvent;
+/// use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+///
+/// let (c, e) = (NoteNumber::new(60).ok_or("c")?, NoteNumber::new(52).ok_or("e")?);
+/// // Bit 0 is the root; C, E and G are 0, 4 and 7 semitones above it.
+/// let chord = ChordEvent::new(c, e, 0b1001_0001, "C/E");
+/// assert_eq!(chord.bass, e);
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChordEvent<'a> {
@@ -551,7 +715,7 @@ pub struct ChordEvent<'a> {
 }
 
 impl<'a> ChordEvent<'a> {
-    /// A chord.
+    /// Creates a chord. See [`ChordEvent`] for an example.
     #[must_use]
     pub const fn new(root: NoteNumber, bass: NoteNumber, mask: u16, name: &'a str) -> Self {
         Self {
@@ -563,7 +727,22 @@ impl<'a> ChordEvent<'a> {
     }
 }
 
-/// A scale the host plays in (`ScaleEvent`).
+/// A scale the host is playing in (`ScaleEvent`).
+///
+/// # Examples
+///
+/// The C major scale:
+///
+/// ```
+/// use tutti_vst3::ScaleEvent;
+/// use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+///
+/// let c = NoteNumber::new(60).ok_or("c")?;
+/// // Bit 0 is C, bit 1 is C#, and so on: C D E F G A B.
+/// let scale = ScaleEvent::new(c, 0b1010_1011_0101, "C major");
+/// assert_eq!(scale.mask.count_ones(), 7);
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ScaleEvent<'a> {
@@ -576,14 +755,33 @@ pub struct ScaleEvent<'a> {
 }
 
 impl<'a> ScaleEvent<'a> {
-    /// A scale.
+    /// Creates a scale. See [`ScaleEvent`] for an example.
     #[must_use]
     pub const fn new(root: NoteNumber, mask: u16, name: &'a str) -> Self {
         Self { root, mask, name }
     }
 }
 
-/// An old-style MIDI controller output (`LegacyMIDICCOutEvent`).
+/// A MIDI controller message a plugin sends out (`LegacyMIDICCOutEvent`).
+///
+/// # Examples
+///
+/// A plugin's modulation wheel (controller 1) as a MIDI message:
+///
+/// ```
+/// use tutti_vst3::LegacyMidiCcOut;
+/// use tutti_vst3::tutti_midi1::{MidiChannel, U7};
+///
+/// let channel = MidiChannel::new(0).ok_or("channel")?;
+/// let (value, unused) = (U7::new(64).ok_or("value")?, U7::new(0).ok_or("value")?);
+///
+/// let wheel = LegacyMidiCcOut::new(1, channel, value, unused);
+/// assert!(wheel.message().is_some());
+/// // System messages are not Channel Voice messages.
+/// let start = LegacyMidiCcOut::new(LegacyMidiCcOut::CLOCK_START, channel, value, unused);
+/// assert!(start.message().is_none());
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -603,8 +801,9 @@ impl LegacyMidiCcOut {
     pub const AFTER_TOUCH: u8 = 128;
     /// Pitch bend (`kPitchBend`: `value` is the low seven bits, `value2` the high).
     pub const PITCH_BEND: u8 = 129;
-    /// Program change (`kCtrlProgramChange`: "use `value` only"); the numbers from here on are the "extra for
-    /// kLegacyMIDICCOutEvent" of `ivstmidicontrollers.h`, which `IMidiMapping` never carries.
+    /// Program change (`kCtrlProgramChange`: "use `value` only"); the numbers from here on are the
+    /// "extra for kLegacyMIDICCOutEvent" of `ivstmidicontrollers.h`, which `IMidiMapping` never
+    /// carries.
     pub const PROGRAM_CHANGE: u8 = 130;
     /// Polyphonic key pressure (`kCtrlPolyPressure`: `value` is the pitch, `value2` the pressure).
     pub const POLY_PRESSURE: u8 = 131;
@@ -627,7 +826,7 @@ impl LegacyMidiCcOut {
     /// Active sensing (`kSystemActiveSensing`: `value` only).
     pub const ACTIVE_SENSING: u8 = 140;
 
-    /// A controller output.
+    /// Creates a controller output. See [`LegacyMidiCcOut`] for an example.
     #[must_use]
     pub const fn new(control: u8, channel: MidiChannel, value: U7, value2: U7) -> Self {
         Self {
@@ -638,10 +837,12 @@ impl LegacyMidiCcOut {
         }
     }
 
-    /// The Channel Voice message this is, on [`channel`](Self::channel): a control change for the controllers
-    /// `0..=127`, channel pressure (`kAfterTouch`), pitch bend (`kPitchBend`, `value` the low seven bits and `value2`
-    /// the high), program change and polyphonic key pressure. `None` for the system messages and for a number the
-    /// header does not define.
+    /// Returns the MIDI Channel Voice message this is, on [`channel`](Self::channel).
+    ///
+    /// It covers control change (controllers `0..=127`), channel pressure (`kAfterTouch`), pitch
+    /// bend (`kPitchBend`, with `value` the low seven bits and `value2` the high), program change
+    /// and polyphonic key pressure. Returns `None` for system messages and for a number the header
+    /// does not define. See [`LegacyMidiCcOut`] for an example.
     #[must_use]
     pub fn message(&self) -> Option<Message> {
         Some(match self.control {
@@ -657,7 +858,7 @@ impl LegacyMidiCcOut {
     }
 }
 
-/// What an event is.
+/// What happened, in an [`Event`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum EventBody<'a> {
@@ -702,13 +903,76 @@ pub enum EventBody<'a> {
     LegacyMidiCcOut(LegacyMidiCcOut),
 }
 
-/// One event of a block (`Event`).
+/// One thing that happens in a block of audio (`Event`).
+///
+/// A block's events are given as [`Timed<Event>`](tutti_events::Timed), each with the frame it
+/// happens at.
+///
+/// # Notes, ids and positions
+///
+/// Note pitches are MIDI note numbers (`0..=127`), passed to the plugin as they are. VST 3 names
+/// note 69 A3 where MIDI names it A4: the number is the same, only the name differs. A note id of
+/// `-1` is none; ids in `-10000..=-1000` are the plugin's own and an input event may not carry one.
+///
+/// A velocity, a pressure and a tuning are checked value types
+/// ([`Velocity`], [`Normalized`], [`Tuning`]): a
+/// wrong value is refused where it is built, not at `process`. A project position is a
+/// [`Beat`] (a quarter note, VST 3's `TQuarterNotes`), which takes any number: a
+/// position that is not finite is refused at `process`, and one a plugin sends is dropped.
+///
+/// # Input and output
+///
+/// A block's input events are [`Events`](tutti_events::Events) over `Timed<Event>`: each event's
+/// offset is its frame in the block. The binding copies them, with every payload they point to,
+/// into the list the plugin sees. [`process`](crate::Processing::process) refuses the block with
+/// [`ErrorKind::InvalidInput`](crate::ErrorKind::InvalidInput), before the plugin is called, when:
+///
+/// - the list was made for another block length, has more events than
+///   [`EventCapacity::count`](crate::EventCapacity::count), or its payloads (system exclusive data,
+///   chord and scale names, text) do not fit
+///   [`EventCapacity::raw_bytes`](crate::EventCapacity::raw_bytes);
+/// - an event names a bus the plugin does not have, or a note event a channel past its bus's
+///   channel count;
+/// - a note's length is over `i32::MAX` samples, or an input event carries a note id in the
+///   plugin's range.
+///
+/// The plugin's output events come back in your [`OutEvents`](crate::OutEvents), in offset order. A
+/// plugin event that breaks these rules is refused to the plugin and counted
+/// ([`ProcessorCounts::events_lost`](crate::ProcessorCounts::events_lost)).
+///
+/// The headers are `ivstevents.h`, the event half of `ivstnoteexpression.h` and
+/// `ivstprocesscontext.h`.
+///
+/// # Examples
+///
+/// A note start on the second event bus, at beat 4 of the project:
+///
+/// ```
+/// use tutti_vst3::{BusChannel, Event, EventBody, EventFlags, NoteOn};
+/// use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_vst3::tutti_units::{Beat, Velocity};
+///
+/// let on = NoteOn::new(
+///     BusChannel::new(0),
+///     NoteNumber::new(60).ok_or("note")?,
+///     Velocity::new(0.8).ok_or("velocity")?,
+/// );
+/// let event = Event::new(EventBody::NoteOn(on))
+///     .with_bus(1)
+///     .with_ppq_position(Beat::new(4.0))
+///     .with_flags(EventFlags::IS_LIVE);
+/// assert_eq!(event.bus, 1);
+/// // An event built without a bus is on the first one.
+/// assert_eq!(Event::from(on).bus, 0);
+/// assert!(event.flags.contains(EventFlags::IS_LIVE));
+/// # Ok::<(), &str>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Event<'a> {
     /// The index of the event bus.
     pub bus: u32,
-    /// The project position in quarter notes: advisory, with no ordering rule.
+    /// The project position in quarter notes. It is advisory, with no ordering rule.
     pub ppq_position: Beat,
     /// The event's flags.
     pub flags: EventFlags,
@@ -717,7 +981,9 @@ pub struct Event<'a> {
 }
 
 impl<'a> Event<'a> {
-    /// An event on bus 0, at project position 0, with no flags.
+    /// Creates an event on bus 0, at project position 0, with no flags.
+    ///
+    /// See [`Event`] for an example.
     #[must_use]
     pub const fn new(body: EventBody<'a>) -> Self {
         Self {
@@ -728,21 +994,21 @@ impl<'a> Event<'a> {
         }
     }
 
-    /// The event's bus.
+    /// Sets the event bus. See [`Event`] for an example.
     #[must_use]
     pub const fn with_bus(mut self, bus: u32) -> Self {
         self.bus = bus;
         self
     }
 
-    /// The event's project position in quarter notes.
+    /// Sets the project position in quarter notes. See [`Event`] for an example.
     #[must_use]
     pub const fn with_ppq_position(mut self, ppq: Beat) -> Self {
         self.ppq_position = ppq;
         self
     }
 
-    /// The event's flags.
+    /// Sets the flags. See [`Event`] for an example.
     #[must_use]
     pub const fn with_flags(mut self, flags: EventFlags) -> Self {
         self.flags = flags;
@@ -750,8 +1016,8 @@ impl<'a> Event<'a> {
     }
 }
 
-/// An event with no flags on bus 0, at project position 0. A payload that only one kind of event carries converts to
-/// that event, as it does to its [`EventBody`].
+/// An event with no flags on bus 0, at project position 0. A payload that only one kind of event
+/// carries converts to that event, as it does to its [`EventBody`].
 ///
 /// ```
 /// use tutti_midi1::channel_voice::NoteNumber;
@@ -852,23 +1118,42 @@ impl<'a> From<LegacyMidiCcOut> for Event<'a> {
     }
 }
 
-/// What a block's event lists can hold, reserved at activation so the audio thread allocates nothing.
+/// How many events, and how much event data, a block's lists can contain.
 ///
-/// A block of input events over either bound is refused at `process`. The output lists have the same room.
+/// The lists are allocated at activation, so that the audio thread allocates nothing. A block of
+/// input events over either bound is refused at [`process`](crate::Processing::process). The output
+/// lists have the same room.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{BlockCapacity, ChangeCapacity, EventCapacity};
+///
+/// let events = EventCapacity::new(64, 1024);
+/// assert_eq!((events.count, events.raw_bytes), (64, 1024));
+///
+/// let block = BlockCapacity::new(events, ChangeCapacity::new(8, 16));
+/// assert_eq!(block.events, events);
+/// // The default allows 2048 events (the hostchecker's limit) and 64 KiB of data.
+/// assert_eq!(BlockCapacity::default().events, EventCapacity::new(2048, 64 * 1024));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventCapacity {
     /// The events one list carries in one block.
     pub count: usize,
-    /// The bytes of payload (system exclusive data, chord and scale names, text) one list carries in one
-    /// block. An input's data bytes and its UTF-16 text (two bytes a unit, and one unit of terminator per
-    /// text) are each this many bytes; an output's data bytes and text, stored as UTF-8, share this many.
+    /// The bytes of payload (system exclusive data, chord and scale names, text) one list carries
+    /// in one block. An input's data bytes and its UTF-16 text (two bytes a unit, and one unit of
+    /// terminator per text) are each this many bytes; an output's data bytes and text, stored as
+    /// UTF-8, share this many.
     pub raw_bytes: usize,
 }
 
 impl EventCapacity {
-    /// A capacity of `count` events and `raw_bytes` bytes of payload.
+    /// Creates a capacity of `count` events and `raw_bytes` bytes of data.
+    ///
+    /// See [`EventCapacity`] for an example.
     #[must_use]
     pub const fn new(count: usize, raw_bytes: usize) -> Self {
         Self { count, raw_bytes }
@@ -882,8 +1167,10 @@ impl Default for EventCapacity {
     }
 }
 
-/// What one direction of a block can carry, reserved at activation so the audio thread allocates nothing:
-/// [`activate`](crate::Plugin::activate) takes one for what the app sends and one for what the plugin writes.
+/// What one direction of a block can carry.
+///
+/// [`activate`](crate::Plugin::activate) takes one for what the app sends and one for what the
+/// plugin writes. See [`EventCapacity`] for an example.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BlockCapacity {
@@ -894,7 +1181,7 @@ pub struct BlockCapacity {
 }
 
 impl BlockCapacity {
-    /// A capacity of `events` and `changes`.
+    /// Creates a capacity of `events` and `changes`. See [`EventCapacity`] for an example.
     #[must_use]
     pub const fn new(events: EventCapacity, changes: ChangeCapacity) -> Self {
         Self { events, changes }

@@ -20,8 +20,8 @@ use crate::host_state::HostState;
 
 use super::attributes::{Own, create_instance, write_name};
 
-/// The interfaces the binding has a safe method for, per piece: what `isPlugInterfaceSupported` says
-/// `kResultTrue` to.
+/// The interfaces the binding has a safe method for, per piece: what `isPlugInterfaceSupported`
+/// says `kResultTrue` to.
 fn supported_interface(iid: &TUID, extensions: HostExtensions) -> bool {
     use tutti_vst3_sys::Steinberg::IPlugViewContentScaleSupport_iid;
     use tutti_vst3_sys::Steinberg::Vst::{
@@ -51,10 +51,10 @@ fn supported_interface(iid: &TUID, extensions: HostExtensions) -> bool {
 
 /// The interfaces a host context answers `queryInterface` for.
 ///
-/// `tutti-vst3-sys` fixes an object's interface list in its type, so the context is one type per list: the
-/// exchange's face is in the list only when the app offered it. A plugin that asks the context for an
-/// `IDataExchangeHandler` it does not have gets `kNoInterface`, which is how the SDK's own helper decides to
-/// send its blocks as messages.
+/// `tutti-vst3-sys` fixes an object's interface list in its type, so the context is one type per
+/// list: the exchange's face is in the list only when the app offered it. A plugin that asks the
+/// context for an `IDataExchangeHandler` it does not have gets `kNoInterface`, which is how the
+/// SDK's own helper decides to send its blocks as messages.
 pub(crate) trait Faces: 'static {
     /// The interfaces, the first being the object's `FUnknown` identity.
     type List: InterfaceList;

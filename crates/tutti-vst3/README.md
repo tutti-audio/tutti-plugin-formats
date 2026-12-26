@@ -1,48 +1,90 @@
 # tutti-vst3
 
-A safe Rust binding to VST® 3 (SDK 3.8.0) for **hosts**: load a `.vst3` module, list its classes, create a plugin,
-set it up, activate it and process blocks of audio, events and parameter changes, and read what the plugin asks of
-its host.
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti-plugin-formats#installing)
+[![CI](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti-plugin-formats/actions/workflows/ci.yml)
+
+Loads VST® 3 audio plugins and runs audio through them, from safe Rust.
+
+A *plugin* is a piece of audio software, such as a reverb or a synthesizer, that other programs can load, and VST 3
+is one format for it. The program that loads and runs plugins is the *host*, and this crate is for writing hosts. It
+binds the SDK 3.8.0.
+
+The crate does only what you call: it starts no thread, scans no folder, saves nothing to disk and opens no audio
+device.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
 
-It follows `tutti-clap`'s design: the plugin's lifecycle is a typestate (`Inactive`, `SetUp`, `Active`), activation
-splits it into a main-thread `Plugin` and a real-time `Processor`, a call a state or thread forbids does not compile
-or is refused with a named error, and the binding holds no policy: it starts no thread, scans no directory and opens
-no audio device.
+## Example
+
+This program loads the first effect in a module and runs one silent stereo block through it. It expects a plugin
+with one stereo input and one stereo output.
 
 ```rust,no_run
-use tutti_vst3::Module;
+use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+use tutti_vst3::tutti_units::{SampleRate, Samples};
+use tutti_vst3::{AudioBufferMut, AudioInput, BlockCapacity, Host, Module, Process, ProcessSetup};
 
-# fn demo(main: tutti_vst3::tutti_rt_main_thread::MainThreadMarker) -> Result<(), tutti_vst3::Error> {
-let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
-let factory = module.factory(main);
-for class in factory.class_infos()? {
-    println!("{}", class?.name);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::env::args().nth(1).ok_or("usage: <program> <path to a .vst3>")?;
+    let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+
+    // Loading a module runs its code: open only files you trust.
+    let module = Module::open(main, path)?;
+    let factory = module.factory(main);
+    let class = factory
+        .class_infos()?
+        .filter_map(Result::ok)
+        .find(|class| class.is_effect())
+        .ok_or("no effect in this module")?;
+
+    let plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    let setup = ProcessSetup::new(
+        MaxBlock::new(Samples::new(64)).ok_or("block")?,
+        SampleRate::new(48_000.0).ok_or("rate")?,
+    );
+    let mut plugin = plugin.setup_processing::<f32>(setup)?;
+    plugin.activate_default_buses()?;
+    let (plugin, mut processor) = plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
+
+    // One thread is both the main thread and the audio thread here.
+    let mut plugin = plugin;
+    let (mut audio, _plugin) = plugin.enter_on_main_thread(&mut processor)?;
+    let input = [0.0f32; 2 * 64];
+    let mut output = [0.0f32; 2 * 64];
+    let inputs = [AudioInput::from(Planes::new(&input, ChannelCount::STEREO)?)];
+    let mut outputs = [AudioBufferMut::from(PlanesMut::new(&mut output, ChannelCount::STEREO)?)];
+    audio.start_processing()?.process(
+        Process::<f32>::new(Samples::new(64))
+            .audio_inputs(&inputs)
+            .audio_outputs(&mut outputs),
+    )?;
+    println!("{}: first output sample {}", class.name, output[0]);
+    Ok(())
 }
-# Ok(())
-# }
 ```
 
-The crate documentation has an "I want to..." index, the full lifecycle, the threading model, the lent-object rule,
-the host-side poll loop, how to act on each of a plugin's requests (restart included), the counters, the error table
-and a runnable first host. See `examples/vst3_list_plugins.rs`, `examples/vst3_offline_render.rs` and the two-thread
-`examples/vst3_realtime_host.rs`.
+The [`examples/`](https://github.com/tutti-audio/tutti-plugin-formats/tree/main/crates/tutti-vst3/examples) folder has
+longer programs: one lists the classes of a module, one renders a sine wave through a plugin, and one is a real-time
+host with two threads.
 
-Beyond the lifecycle and processing, the crate covers the edit controller's parameters (`PluginParams`), the two
-state blobs (`PluginState`), `.vstpreset` preset files (`PresetFile`), messages between a plugin's halves (`PluginMessaging`), the editor (`PluginGui`: `IPlugView`
-and its frame, keys from `keyboard_types`, windows from `raw_window_handle`), context menus (`HostContextMenu`), units
-and programs (`PluginUnits`), note expressions and key switches (`PluginNoteExpressions`), MIDI mapping and learn
-(`PluginMidiMapping`), the small controller interfaces (channel context, representation, automation state, prefetch,
-parameter function names), the blocks a plugin's processor sends its controller (`DataQueues`) and, on Linux, the run
-loop (`RunLoop`). Every item is named from the crate root. Wayland editors are not hosted yet: a Wayland
-window is refused, and X11 embedding covers Linux.
+## What it covers
 
-Not yet on crates.io: depend on the repository by commit, with Rust 1.100 or newer (edition 2024); see "Installing" in
-the [repository README](https://github.com/tutti-audio/tutti-plugin-formats#installing).
+- Loading a module and listing its plugins, also without loading it (feature `moduleinfo`).
+- Processing audio, notes and parameter changes.
+- Parameters, saved state and `.vstpreset` preset files.
+- The plugin's editor window (X11 on Linux; a Wayland window is refused) and context menus.
+- Units and programs, note expressions, MIDI mapping, messages between a plugin's two halves, and, on Linux, the
+  run loop a plugin's timers need.
 
-Loading a plugin module runs its code: the binding makes every call checkable from safe Rust, but cannot make a
-plugin's own code safe.
+A plugin is native code in your process: the crate checks what goes through the VST 3 interface, but cannot make a
+faulty plugin safe.
+
+## Installing
+
+The crate is not yet on crates.io. Depend on the repository by commit, with Rust 1.100 or newer (edition 2024). See
+["Installing"](https://github.com/tutti-audio/tutti-plugin-formats#installing) in the repository README.
 
 Cargo features, all off by default: `serde` (the plain data types), `moduleinfo` (read a bundle's `moduleinfo.json`
 without loading it) and `representation` (read the XML a plugin writes for a remote control).

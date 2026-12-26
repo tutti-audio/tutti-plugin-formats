@@ -1,9 +1,10 @@
-//! Private: the `Sync` part of one plugin instance's host, shared by the `Plugin`, its `Processor` and the
-//! host objects the plugin holds.
+//! Private: the `Sync` part of one plugin instance's host, shared by the `Plugin`, its `Processor`
+//! and the host objects the plugin holds.
 //!
-//! It holds the app's `notify` closure (called from any thread that raises a notice, under the panic guard)
-//! and no trait object. When a `Processor` is the last holder, dropping it frees the activation and, with it,
-//! that closure, on the thread that drops the `Processor`: the app drops a `Processor` off the audio thread.
+//! It holds the app's `notify` closure (called from any thread that raises a notice, under the
+//! panic guard) and no trait object. When a `Processor` is the last holder, dropping it frees the
+//! activation and, with it, that closure, on the thread that drops the `Processor`: the app drops a
+//! `Processor` off the audio thread.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,8 +88,8 @@ impl HostState {
         }
     }
 
-    /// Runs `body` (a callback the plugin made) under the panic guard: a panic is counted, its payload is
-    /// kept for the control side or dropped, and `refusal` is answered.
+    /// Runs `body` (a callback the plugin made) under the panic guard: a panic is counted, its
+    /// payload is kept for the control side or dropped, and `refusal` is answered.
     pub(crate) fn guarded<R>(&self, refusal: R, body: impl FnOnce() -> R) -> R {
         let guard = self.panics.guards.on(self.threads.counts_as_realtime());
         match guard.run(body) {
@@ -135,8 +136,8 @@ impl HostState {
     }
 }
 
-/// One thing for each side an event is counted on: the processor's side is what happened on a realtime thread
-/// while an activation is live, the other is everything else.
+/// One thing for each side an event is counted on: the processor's side is what happened on a
+/// realtime thread while an activation is live, the other is everything else.
 pub(crate) struct PerSide<T> {
     pub(crate) off_realtime: T,
     pub(crate) realtime: T,
@@ -160,16 +161,18 @@ impl<T> PerSide<T> {
     }
 }
 
-/// Which threads are which: the plugin's main thread, the holder of the audio-thread role, and whether there
-/// is a processor for a realtime thread's events to count against.
+/// Which threads are which: the plugin's main thread, the holder of the audio-thread role, and
+/// whether there is a processor for a realtime thread's events to count against.
 pub(crate) struct Threads {
     pub(crate) main: MainThreadId,
     holder: HolderToken,
-    /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's own thread) is inside
-    /// one of the `AudioThread`'s calls into the plugin. Read only on that thread.
+    /// Whether the thread that holds the role through `Plugin::enter_on_main_thread` (the plugin's
+    /// own thread) is inside one of the `AudioThread`'s calls into the plugin. Read only on that
+    /// thread.
     audio_call: AtomicBool,
-    /// Whether an activation is live (between `activate` and `deactivate`): only then is there a processor
-    /// to read the realtime counts, so only then does a realtime thread's event count there.
+    /// Whether an activation is live (between `activate` and `deactivate`): only then is there a
+    /// processor to read the realtime counts, so only then does a realtime thread's event count
+    /// there.
     processor_live: AtomicBool,
 }
 
@@ -196,9 +199,10 @@ impl Threads {
         self.holder.held_by(current_thread_id().get())
     }
 
-    /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`. The plugin's own
-    /// thread holds it through `enter_on_main_thread` for as long as the `AudioThread` lives (an offline thread is both
-    /// the main and the audio thread), so a main-thread call (`is_main_context`) is not an audio call.
+    /// Whether the calling thread holds the audio-thread role, either way: `is_audio_thread`. The
+    /// plugin's own thread holds it through `enter_on_main_thread` for as long as the `AudioThread`
+    /// lives (an offline thread is both the main and the audio thread), so a main-thread call
+    /// (`is_main_context`) is not an audio call.
     pub(crate) fn is_audio_thread(&self) -> bool {
         self.holder_is_here().is_some()
     }
@@ -208,16 +212,16 @@ impl Threads {
         self.holder_is_here() == Some(VIA_ENTER)
     }
 
-    /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread` `AudioThread` into
-    /// the plugin.
+    /// Marks the plugin's own thread as inside (or done with) a call of its `enter_on_main_thread`
+    /// `AudioThread` into the plugin.
     #[inline]
     pub(crate) fn set_audio_call(&self, inside: bool) {
         self.audio_call.store(inside, Ordering::Relaxed);
     }
 
-    /// Whether the calling thread holds the role through `enter`/`enter_on_main_thread` and is inside a call into the
-    /// plugin as the audio thread: another thread than the plugin's for as long as it holds the role, the
-    /// plugin's own thread only inside the `AudioThread`'s calls.
+    /// Whether the calling thread holds the role through `enter`/`enter_on_main_thread` and is
+    /// inside a call into the plugin as the audio thread: another thread than the plugin's for as
+    /// long as it holds the role, the plugin's own thread only inside the `AudioThread`'s calls.
     pub(crate) fn in_audio_call(&self) -> bool {
         self.holds_via_enter()
             && (!self.main.is_current() || self.audio_call.load(Ordering::Relaxed))
@@ -228,21 +232,21 @@ impl Threads {
         self.processor_live.store(live, Ordering::Release);
     }
 
-    /// Whether an event on the calling thread is the processor's to count: the thread is realtime and an
-    /// activation is live.
+    /// Whether an event on the calling thread is the processor's to count: the thread is realtime
+    /// and an activation is live.
     fn counts_as_realtime(&self) -> bool {
         self.processor_live.load(Ordering::Acquire) && self.is_realtime()
     }
 
-    /// Whether the calling thread is realtime: it is the audio thread through `enter` or `enter_on_main_thread`, or runs
-    /// inside a realtime scope.
+    /// Whether the calling thread is realtime: it is the audio thread through `enter` or
+    /// `enter_on_main_thread`, or runs inside a realtime scope.
     pub(crate) fn is_realtime(&self) -> bool {
         self.in_audio_call() || RealtimeScope::is_inside()
     }
 
-    /// Whether the calling thread is the host's main thread and not inside an audio call (the plugin's own
-    /// thread that runs `process` through `enter_on_main_thread` is refused there, and accepted while the app calls the
-    /// plugin's main-thread methods).
+    /// Whether the calling thread is the host's main thread and not inside an audio call (the
+    /// plugin's own thread that runs `process` through `enter_on_main_thread` is refused there, and
+    /// accepted while the app calls the plugin's main-thread methods).
     pub(crate) fn is_main_context(&self) -> bool {
         self.main.is_current() && !self.in_audio_call()
     }
@@ -251,8 +255,9 @@ impl Threads {
 /// The notices the plugin raised and the app has not taken yet.
 pub(crate) struct PendingNotices {
     notifier: Notifier<WORDS>,
-    /// The latest size an editor asked for off the main thread (`resizeView`): the writer sets it, then raises
-    /// `Word::Resize`; the app takes the word, then the value. The lock is held for one copy of a `ViewRect`.
+    /// The latest size an editor asked for off the main thread (`resizeView`): the writer sets it,
+    /// then raises `Word::Resize`; the app takes the word, then the value. The lock is taken for
+    /// one copy of a `ViewRect`.
     view_resize: Mutex<Option<ViewRect>>,
     /// `resizeView` requests dropped because the cell was held.
     pub(crate) view_resizes_lost: PerSide<SharedCounter<Losses>>,
@@ -267,8 +272,8 @@ impl PendingNotices {
         }
     }
 
-    /// Whether the app should be woken after a raise, whatever thread raised it: only the first raise since
-    /// the last drain (`take_notices`, `host_events` or `take_edits`).
+    /// Whether the app should be woken after a raise, whatever thread raised it: only the first
+    /// raise since the last drain (`take_notices`, `host_events` or `take_edits`).
     pub(crate) fn wake_due(&self) -> bool {
         self.notifier.wake_due()
     }
@@ -283,8 +288,8 @@ impl PendingNotices {
         self.notifier.queued()
     }
 
-    /// [`begin_drain`](Self::begin_drain) for the commands and edits, and whether any are queued. It writes nothing
-    /// when there is nothing to take.
+    /// [`begin_drain`](Self::begin_drain) for the commands and edits, and whether any are queued.
+    /// It writes nothing when there is nothing to take.
     pub(crate) fn begin_queue_drain(&self) -> bool {
         self.notifier.begin_queue_take()
     }
@@ -311,9 +316,9 @@ impl PendingNotices {
         self.wake_due()
     }
 
-    /// Stores the size an editor asked for off the main thread, the latest replacing an earlier one; whether a
-    /// wake is due. It never waits: when the cell is held (the app is taking it, or another thread is storing)
-    /// the request is dropped and counted.
+    /// Stores the size an editor asked for off the main thread, the latest replacing an earlier
+    /// one; whether a wake is due. It never waits: when the cell is in use (the app is taking it,
+    /// or another thread is storing) the request is dropped and counted.
     pub(crate) fn store_view_resize(&self, rect: ViewRect, threads: &Threads) -> bool {
         let Some(mut cell) = self.view_resize.try_lock() else {
             self.view_resizes_lost
@@ -354,8 +359,8 @@ impl PendingNotices {
 pub(crate) struct Panics {
     guards: PerSide<PanicCounter<u64>>,
     pub(crate) counts: PerSide<SharedCounter<u64>>,
-    /// Payloads caught on a realtime thread, kept for the control side to drop: a caught payload is never freed
-    /// where it was caught there. The control side clears it.
+    /// Payloads caught on a realtime thread, kept for the control side to drop: a caught payload is
+    /// never freed where it was caught there. The control side clears it.
     pub(crate) bin: PayloadBin,
 }
 

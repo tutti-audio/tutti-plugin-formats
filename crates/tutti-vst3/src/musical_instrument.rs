@@ -1,5 +1,23 @@
-//! The values of the attribute [`INSTRUMENT`](crate::preset_attribute::INSTRUMENT) (`MusicalInstrument`,
-//! `vstpresetkeys.h`), strings the plugin may give; the binding does not validate them.
+//! The instruments a preset can say it sounds like.
+//!
+//! These are the values of [`preset_attribute::INSTRUMENT`](crate::preset_attribute::INSTRUMENT). A
+//! group and a kind are separated by `|`. A plugin may give other strings, and the binding does not
+//! check them.
+//!
+//! # Examples
+//!
+//! Split a value into its group and kind:
+//!
+//! ```
+//! use tutti_vst3::musical_instrument;
+//!
+//! let (group, kind) = musical_instrument::BASS_SYNTH_BASS.split_once('|').unwrap();
+//! assert_eq!((group, kind), (musical_instrument::BASS, "Synth Bass"));
+//! ```
+//!
+//! # Specification
+//!
+//! `MusicalInstrument` (`vstpresetkeys.h`).
 
 /// `"Accordion"` (`kAccordion`).
 pub const ACCORDION: &str = "Accordion";

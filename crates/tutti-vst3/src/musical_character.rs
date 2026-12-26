@@ -1,5 +1,22 @@
-//! The values of the attribute [`CHARACTER`](crate::preset_attribute::CHARACTER) (`MusicalCharacter`,
-//! `vstpresetkeys.h`), strings the plugin may give; the binding does not validate them.
+//! The words a preset can use for how it sounds, such as "Dark" or "Clean".
+//!
+//! These are the values of [`preset_attribute::CHARACTER`](crate::preset_attribute::CHARACTER). A
+//! plugin may give other strings, and the binding does not check them.
+//!
+//! # Examples
+//!
+//! Offer a user's search words as the header spells them:
+//!
+//! ```
+//! use tutti_vst3::musical_character;
+//!
+//! let filters = [musical_character::DARK, musical_character::ANALOG];
+//! assert_eq!(filters, ["Dark", "Analog"]);
+//! ```
+//!
+//! # Specification
+//!
+//! `MusicalCharacter` (`vstpresetkeys.h`).
 
 /// `"Mono"` (`kMono`).
 pub const MONO: &str = "Mono";

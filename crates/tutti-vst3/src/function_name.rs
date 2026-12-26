@@ -1,11 +1,14 @@
-//! The function names a parameter is found by (`FunctionNameType`, `ivstparameterfunctionname.h`), for
-//! [`param_for_function`](crate::PluginParamFunction::param_for_function).
+//! Names by which a host finds a parameter that has a well-known job.
+//!
+//! A plugin can say which of its parameters is, for instance, the dry/wet mix. Ask with
+//! [`param_for_function`](crate::PluginParamFunction::param_for_function) and one of these names
+//! (`FunctionNameType`, `ivstparameterfunctionname.h`).
 
 /// The compressor's gain reduction (`kCompGainReduction`).
 pub const COMP_GAIN_REDUCTION: &str = "Comp:GainReduction";
 /// The compressor's greatest gain reduction (`kCompGainReductionMax`).
 pub const COMP_GAIN_REDUCTION_MAX: &str = "Comp:GainReductionMax";
-/// The compressor's held peak of gain reduction (`kCompGainReductionPeakHold`).
+/// The compressor's peak-hold value of gain reduction (`kCompGainReductionPeakHold`).
 pub const COMP_GAIN_REDUCTION_PEAK_HOLD: &str = "Comp:GainReductionPeakHold";
 /// The compressor's reset of its greatest gain reduction (`kCompResetGainReductionMax`).
 pub const COMP_RESET_GAIN_REDUCTION_MAX: &str = "Comp:ResetGainReductionMax";

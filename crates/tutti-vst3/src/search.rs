@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
-/// The extension of a VST 3 bundle, without the dot (the portal's "Plugin Format").
+/// The file extension of a VST 3 plugin, without the dot.
+///
+/// A *bundle* is the folder with that extension that a plugin ships as.
 pub const BUNDLE_EXTENSION: &str = "vst3";
 
-/// The OS whose conventions a search follows: the folders, the path separator and what an absolute path looks
-/// like.
+/// Which system's rules a search follows: its folders, path separator and absolute paths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -18,8 +19,17 @@ pub enum Os {
 }
 
 impl Os {
-    /// The OS this build runs on: [`Os::Windows`] and [`Os::MacOs`] by `target_os`, [`Os::Linux`] for
-    /// every other target.
+    /// Returns the system this program was built for.
+    ///
+    /// Windows and macOS are told by `target_os`. Every other target is [`Os::Linux`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{Os, SearchEnv};
+    ///
+    /// assert_eq!(SearchEnv::default().os, Os::current());
+    /// ```
     #[must_use]
     pub const fn current() -> Os {
         if cfg!(windows) {
@@ -32,23 +42,35 @@ impl Os {
     }
 }
 
-/// The values a search of the portal's folders reads: a plain record a test fills in for any OS.
+/// The folders and variables a search for plugins is built from.
 ///
-/// A folder whose variable is `None` is left out, never guessed. A value that is empty or not an absolute path
-/// of [`os`](Self::os) is left out too: a search folder is never relative to the working directory.
+/// Passing them in, rather than reading the real environment, lets one program work out the folders
+/// of any system. A folder whose variable is `None` is left out, never guessed. So is a value that
+/// is empty or not an absolute path for [`os`](Self::os): a search folder is never relative to the
+/// working directory.
 ///
-/// The record is `#[non_exhaustive]`: it is built with [`default`](Self::default) or
-/// [`from_process`](Self::from_process) and the `with_*` setters, so a variable a later VST 3 release adds is
-/// not a breaking change of this crate.
+/// The record is `#[non_exhaustive]`. Build it with [`default`](Self::default) or
+/// [`from_process`](Self::from_process) and the `with_` setters.
 ///
 /// # Examples
 ///
-/// ```
-/// use tutti_vst3::{Os, SearchEnv};
+/// The folders a Windows host would search, worked out on any system:
 ///
-/// let env = SearchEnv::default().with_os(Os::Windows).with_local_app_data("C:\\Users\\me\\AppData\\Local");
-/// assert_eq!(env.app_dir, None);
-/// assert!(env.local_app_data.is_some());
+/// ```
+/// use tutti_vst3::{Level, Os, SearchEnv, search_paths};
+///
+/// let env = SearchEnv::default()
+///     .with_os(Os::Windows)
+///     .with_local_app_data("C:\\Users\\me\\AppData\\Local")
+///     .with_common_program_files("C:\\Program Files\\Common Files")
+///     .with_app_dir("C:\\Program Files\\Host")
+///     .with_documents("C:\\Users\\me\\Documents")
+///     .with_app_data("C:\\Users\\me\\AppData\\Roaming")
+///     .with_program_data("C:\\ProgramData")
+///     .with_home("C:\\Users\\me");
+///
+/// let levels: Vec<Level> = search_paths(&env).iter().map(|p| p.group).collect();
+/// assert_eq!(levels, [Level::User, Level::Global, Level::Application]);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -62,12 +84,13 @@ pub struct SearchEnv {
     pub local_app_data: Option<PathBuf>,
     /// `%COMMONPROGRAMFILES%`: Windows.
     pub common_program_files: Option<PathBuf>,
-    /// `$APPFOLDER`: the folder the host application is in, which the portal's last (application) folder is
-    /// relative to. On macOS it is the application bundle.
+    /// `$APPFOLDER`: the folder the host application is in, which the portal's last (application)
+    /// folder is relative to. On macOS it is the application bundle.
     pub app_dir: Option<PathBuf>,
     /// The user's Documents folder: Windows, where [`preset_folders`] reads it.
     pub documents: Option<PathBuf>,
-    /// `%APPDATA%`, the user's roaming application data: Windows, where [`preset_folders`] reads it.
+    /// `%APPDATA%`, the user's roaming application data: Windows, where [`preset_folders`] reads
+    /// it.
     pub app_data: Option<PathBuf>,
     /// `%PROGRAMDATA%`, the machine's application data: Windows, where [`preset_folders`] reads it.
     pub program_data: Option<PathBuf>,
@@ -90,78 +113,82 @@ impl Default for SearchEnv {
 }
 
 impl SearchEnv {
-    /// With this OS, whose table is used.
+    /// Sets the system whose folder rules are used. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_os(mut self, os: Os) -> Self {
         self.os = os;
         self
     }
 
-    /// With this home folder (`$HOME`).
+    /// Sets the user's home folder (`$HOME`). See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
         self.home = Some(home.into());
         self
     }
 
-    /// With this `%LOCALAPPDATA%`.
+    /// Sets `%LOCALAPPDATA%`. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_local_app_data(mut self, path: impl Into<PathBuf>) -> Self {
         self.local_app_data = Some(path.into());
         self
     }
 
-    /// With this `%COMMONPROGRAMFILES%`.
+    /// Sets `%COMMONPROGRAMFILES%`. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_common_program_files(mut self, path: impl Into<PathBuf>) -> Self {
         self.common_program_files = Some(path.into());
         self
     }
 
-    /// With this `$APPFOLDER`, the folder the host application is in.
+    /// Sets `$APPFOLDER`, the folder the host application is in. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_app_dir(mut self, path: impl Into<PathBuf>) -> Self {
         self.app_dir = Some(path.into());
         self
     }
 
-    /// With this Documents folder.
+    /// Sets the user's Documents folder. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_documents(mut self, path: impl Into<PathBuf>) -> Self {
         self.documents = Some(path.into());
         self
     }
 
-    /// With this `%APPDATA%`.
+    /// Sets `%APPDATA%`. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_app_data(mut self, path: impl Into<PathBuf>) -> Self {
         self.app_data = Some(path.into());
         self
     }
 
-    /// With this `%PROGRAMDATA%`.
+    /// Sets `%PROGRAMDATA%`. See [`SearchEnv`] for an example.
     #[must_use]
     pub fn with_program_data(mut self, path: impl Into<PathBuf>) -> Self {
         self.program_data = Some(path.into());
         self
     }
 
-    /// The environment of this process: [`Os::current`].
+    /// Returns the folders of this process, on the system it runs on.
     ///
-    /// The folders come from the OS's own lookup, which holds when a variable is unset or overridden:
+    /// # Platform-specific behavior
     ///
-    /// - `home`: `std::env::home_dir` (Rust 1.100's docs: on Unix `HOME`, then the passwd entry; on Windows
-    ///   `USERPROFILE`, then `GetUserProfileDirectory`; never `HOME` on Windows).
-    /// - `local_app_data` (Windows only, `None` elsewhere): the `FOLDERID_LocalAppData` known folder, else
-    ///   `LOCALAPPDATA`.
-    /// - `common_program_files` (Windows only, `None` elsewhere): the `FOLDERID_ProgramFilesCommon` known folder,
-    ///   else `COMMONPROGRAMFILES`.
-    /// - `app_dir`: from the running executable: its folder, and on macOS the enclosing `.app` bundle, or `None`
-    ///   when the executable is not in one.
+    /// The folders come from the system's own lookup, which holds when a variable is unset or
+    /// overridden:
+    ///
+    /// - `home`: `std::env::home_dir` (on Unix `HOME`, then the passwd entry; on Windows
+    ///   `USERPROFILE`, then `GetUserProfileDirectory`, never `HOME`).
+    /// - `local_app_data` (Windows only, `None` elsewhere): the `FOLDERID_LocalAppData` known
+    ///   folder, else `LOCALAPPDATA`.
+    /// - `common_program_files` (Windows only, `None` elsewhere): the `FOLDERID_ProgramFilesCommon`
+    ///   known folder, else `COMMONPROGRAMFILES`.
+    /// - `app_dir`: the folder of the running executable. On macOS it is the enclosing `.app`
+    ///   bundle, and `None` when the executable is not in one.
     /// - `documents` (Windows only, `None` elsewhere): the `FOLDERID_Documents` known folder.
-    /// - `app_data` (Windows only, `None` elsewhere): the `FOLDERID_RoamingAppData` known folder, else `APPDATA`.
-    /// - `program_data` (Windows only, `None` elsewhere): the `FOLDERID_ProgramData` known folder, else
-    ///   `PROGRAMDATA`.
+    /// - `app_data` (Windows only, `None` elsewhere): the `FOLDERID_RoamingAppData` known folder,
+    ///   else `APPDATA`.
+    /// - `program_data` (Windows only, `None` elsewhere): the `FOLDERID_ProgramData` known folder,
+    ///   else `PROGRAMDATA`.
     ///
     /// # Examples
     ///
@@ -261,7 +288,7 @@ mod known {
     }
 }
 
-/// How widely a search folder is shared: the portal's three levels.
+/// How widely a search folder is shared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -274,15 +301,15 @@ pub enum Level {
     Application,
 }
 
-/// One folder to search, with where it ranks.
+/// One folder to search for plugins, and where it ranks.
 ///
 /// # Examples
 ///
 /// ```
 /// use tutti_vst3::{Level, SearchPath};
 ///
-/// let p = SearchPath::new("/usr/lib/vst3", Level::Global, 3);
-/// assert_eq!(p.index, 3);
+/// let folder = SearchPath::new("/usr/lib/vst3", Level::Global, 3);
+/// assert_eq!(folder.index, 3);
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -292,13 +319,16 @@ pub struct SearchPath {
     pub path: PathBuf,
     /// Its level.
     pub group: Level,
-    /// The portal's number for the folder: counted from 1 over its OS's whole list (not per level), so a folder
-    /// left out for an unset variable leaves a gap. Smaller is earlier.
+    /// The folder's number in its system's list, counted from 1. A smaller number is searched
+    /// first.
+    ///
+    /// It counts over the whole list, not per level, so a folder left out for an unset variable
+    /// leaves a gap.
     pub index: u16,
 }
 
 impl SearchPath {
-    /// A search folder.
+    /// Creates a search folder. See [`SearchPath`] for an example.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>, group: Level, index: u16) -> SearchPath {
         SearchPath {
@@ -309,25 +339,66 @@ impl SearchPath {
     }
 }
 
-/// The folders to search for VST 3 bundles, in the portal's order (see the [module docs](crate#order-and-numbers)).
+/// Returns the folders to search for VST 3 plugins, in the order to search them.
 ///
-/// Each folder is to be searched recursively for bundles ending in [`BUNDLE_EXTENSION`]. The result is a
-/// function of `env` alone: no folder is read.
+/// Search each folder, and its subfolders, for bundles ending in [`BUNDLE_EXTENSION`]. The first
+/// plugin found with a given id is the one to use. The result depends on `env` alone: no folder is
+/// read. ///
+/// # Order and numbers
+///
+/// The list is the portal's ("Plugin Locations"): its folders in the order it numbers them, which
+/// is the order a host scans them ("The host should scan, at first, higher level of priority. First
+/// found plug-in (for a given Processor UID) has to be used."). Each folder has a [`Level`], and
+/// its [`index`](SearchPath::index) is **the portal's number for it**: 1-based and counted over the
+/// whole list of its OS, not restarting at each level (Linux's global folders are 2 to 5). So a
+/// folder left out for an unset variable leaves a gap and the others keep their numbers.
+///
+/// | # | macOS | Windows | Linux |
+/// |---|---|---|---|
+/// | 1 | User `~/Library/Audio/Plug-ins/VST3` | User `%LOCALAPPDATA%/Programs/Common/VST3` | User `~/.vst3` |
+/// | 2 | Global `/Library/Audio/Plug-ins/VST3` | Global `%COMMONPROGRAMFILES%/VST3` | Global `/usr/lib64/vst3` |
+/// | 3 | Global `/Network/Library/Audio/Plug-ins/VST3` | Application `$APPFOLDER/VST3` | Global `/usr/lib/vst3` |
+/// | 4 | Application `$APPFOLDER/Contents/VST3` | | Global `/usr/local/lib64/vst3` |
+/// | 5 | | | Global `/usr/local/lib/vst3` |
+/// | 6 | | | Application `$APPFOLDER/vst3` |
+///
+/// The binding follows the portal, not the SDK's sample host, which scans fewer folders on Linux
+/// (`module_linux.cpp:263-293`). The Windows `Program Files (x86)` folder, for 32-bit plugins, is
+/// left out: the binding loads none. No environment variable defines a VST 3 folder, so none is
+/// read. A path is built with the separator of [`SearchEnv::os`] (`/` for Linux and macOS, `\` for
+/// Windows), not of the system the code runs on, so the table of a system is the same everywhere.
 ///
 /// # Examples
+///
+/// The folders that need no variable, on macOS:
+///
+/// ```
+/// use tutti_vst3::{Level, Os, SearchEnv, search_paths};
+///
+/// let mut env = SearchEnv::default();
+/// env.os = Os::MacOs;
+/// env.home = Some("/Users/ada".into());
+///
+/// let paths = search_paths(&env);
+/// // The home folder is number 1, the two machine-wide folders 2 and 3.
+/// assert_eq!(paths.iter().map(|p| p.index).collect::<Vec<_>>(), [1, 2, 3]);
+/// assert_eq!(paths[2].group, Level::Global);
+/// ```
+///
+/// On Linux with only a home folder, `$APPFOLDER` is unset, so the sixth folder is left out:
 ///
 /// ```
 /// use std::path::PathBuf;
 /// use tutti_vst3::{Level, Os, SearchEnv, search_paths};
 ///
 /// let mut env = SearchEnv::default();
-/// env.os = Os::MacOs;
-/// env.home = Some(PathBuf::from("/Users/ada"));
+/// env.os = Os::Linux;
+/// env.home = Some(PathBuf::from("/home/ada"));
 ///
 /// let paths = search_paths(&env);
-/// // The three folders that need no variable are there; the home folder is number 1.
-/// assert_eq!(paths.iter().map(|p| p.index).collect::<Vec<_>>(), [1, 2, 3]);
-/// assert_eq!(paths[2].group, Level::Global);
+/// assert_eq!(paths.len(), 5);
+/// assert_eq!((paths[0].group, paths[0].index), (Level::User, 1));
+/// assert_eq!((paths[4].group, paths[4].index), (Level::Global, 5));
 /// ```
 #[must_use]
 pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
@@ -372,22 +443,24 @@ pub fn search_paths(env: &SearchEnv) -> Vec<SearchPath> {
     numbered(rows)
 }
 
-/// The folders that hold `.vstpreset` files, in the order of the portal's "Preset Locations" page (its "Prio").
+/// Returns the folders that hold `.vstpreset` files, in the order to search them.
 ///
-/// A plugin's presets are in `<folder>/<company>/<plugin name>`, where each of the two names is
-/// [`preset_folder_name`] of the class's vendor and name. The result is a function of `env` alone: no folder is
-/// read, and a folder that does not exist is listed all the same. The Windows folders are those of the portal's
-/// table for Windows Vista and later.
+/// A *preset* is a saved set of a plugin's settings. A plugin's presets are in
+/// `<folder>/<company>/<plugin name>`, where the two names are [`preset_folder_name`] of the
+/// class's vendor and name. The result depends on `env` alone: no folder is read, and a folder that
+/// does not exist is listed all the same.
+///
+/// The order is the "Prio" of the SDK developer portal's "Preset Locations" page. The Windows
+/// folders are those of its table for Windows Vista and later.
 ///
 /// # Examples
 ///
 /// ```
-/// use std::path::PathBuf;
 /// use tutti_vst3::{Level, Os, SearchEnv, preset_folders};
 ///
 /// let env = SearchEnv::default().with_os(Os::Linux).with_home("/home/ada");
 /// let folders = preset_folders(&env);
-/// assert_eq!(folders[0].path, PathBuf::from("/home/ada/.vst3/presets"));
+/// assert_eq!(folders[0].path, std::path::PathBuf::from("/home/ada/.vst3/presets"));
 /// assert_eq!(folders[0].group, Level::User);
 /// ```
 #[must_use]
@@ -428,8 +501,10 @@ pub fn preset_folders(env: &SearchEnv) -> Vec<SearchPath> {
     numbered(rows)
 }
 
-/// A company's or a plugin's name as the folder of its presets spells it: the portal's "Preset Locations" page has
-/// the characters `\ * ? / : < > |` replaced by `_`. `None` for a name that is no folder's: empty, `.` or `..`.
+/// Returns a company or plugin name as it is spelled in the name of its preset folder.
+///
+/// The characters `\ * ? / : < > |` are replaced by `_`, as the SDK developer portal's "Preset
+/// Locations" page says. Returns `None` for a name that is no folder's: empty, `.` or `..`.
 ///
 /// # Examples
 ///
@@ -453,8 +528,8 @@ fn numbered(rows: Vec<(Level, Option<PathBuf>)>) -> Vec<SearchPath> {
         .collect()
 }
 
-/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/` elsewhere) whatever
-/// host this runs on.
+/// `base` with each of `parts` after it, separated by `os`'s separator (`\` on Windows, `/`
+/// elsewhere) whatever host this runs on.
 pub(crate) fn join_in(os: Os, base: &std::path::Path, parts: &[&str]) -> PathBuf {
     let separator = if os == Os::Windows { "\\" } else { "/" };
     let mut text = base.as_os_str().to_os_string();
@@ -471,8 +546,8 @@ pub(crate) fn join_in(os: Os, base: &std::path::Path, parts: &[&str]) -> PathBuf
     PathBuf::from(text)
 }
 
-/// The last component of `path` without its extension, split by `os`'s separators whatever host this runs on:
-/// `Synth` for `/x/Synth.vst3` and for `C:\x\Synth.vst3` (as Windows).
+/// The last component of `path` without its extension, split by `os`'s separators whatever host
+/// this runs on: `Synth` for `/x/Synth.vst3` and for `C:\x\Synth.vst3` (as Windows).
 pub(crate) fn stem_in(os: Os, path: &std::path::Path) -> Option<String> {
     let text = path.to_str()?;
     let is_separator = |c: char| c == '/' || (os == Os::Windows && c == '\\');
@@ -487,8 +562,9 @@ pub(crate) fn stem_in(os: Os, path: &std::path::Path) -> Option<String> {
     (!stem.is_empty()).then(|| stem.to_owned())
 }
 
-/// Whether `path` is absolute by `os`'s rules, whatever host this runs on: a leading `/` on Linux and macOS;
-/// on Windows a drive letter, a colon and a separator (`C:\`, `C:/`) or a UNC prefix (`\\`).
+/// Whether `path` is absolute by `os`'s rules, whatever host this runs on: a leading `/` on Linux
+/// and macOS; on Windows a drive letter, a colon and a separator (`C:\`, `C:/`) or a UNC prefix
+/// (`\\`).
 fn is_absolute(os: Os, path: &std::path::Path) -> bool {
     let text = path.as_os_str().to_string_lossy();
     let bytes = text.as_bytes();
@@ -516,7 +592,8 @@ mod tests {
         }
     }
 
-    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os` gives.
+    /// The rows as `(group, index, path text)`: paths are compared as the text the table of `os`
+    /// gives.
     fn rows(paths: &[SearchPath]) -> Vec<(Level, u16, &str)> {
         paths
             .iter()

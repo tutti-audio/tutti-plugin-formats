@@ -31,9 +31,9 @@ use super::raised::Raised;
 
 /// What only the main thread touches of a handler.
 pub(crate) struct MainState {
-    /// The parameter the app's own `set_value` is setting, while it runs: a `performEdit` of that parameter then
-    /// is the controller echoing it. An edit of another parameter (a dependent one the controller moved) is
-    /// the plugin's own and is recorded.
+    /// The parameter the app's own `set_value` is setting, while it runs: a `performEdit` of that
+    /// parameter then is the controller echoing it. An edit of another parameter (a dependent one
+    /// the controller moved) is the plugin's own and is recorded.
     pub(crate) setting: Cell<Option<u32>>,
     next_progress: u64,
     /// The address of the view the instance has, 0 for none: `createContextMenu` names it.
@@ -79,8 +79,9 @@ impl Handler {
         }
     }
 
-    /// Runs `f` on the main-only state under the guard, and wakes the app when it answers `kResultOk`; `refusal` when
-    /// it cannot run. The wake runs inside too, so that a plugin the app drops from it is not torn down under its call.
+    /// Runs `f` on the main-only state under the guard, and wakes the app when it answers
+    /// `kResultOk`; `refusal` when it cannot run. The wake runs inside too, so that a plugin the
+    /// app drops from it is not torn down under its call.
     fn on_main(&self, refusal: tresult, f: impl FnOnce(&mut MainState) -> tresult) -> tresult {
         self.host_state.guarded(refusal, || {
             self.state
@@ -89,8 +90,9 @@ impl Handler {
         })
     }
 
-    /// Runs `f` under the guard on any thread but a realtime one. The header asks for the UI thread, and a JUCE plugin
-    /// with no editor open on Linux calls from a thread it runs its messages on.
+    /// Runs `f` under the guard on any thread but a realtime one. The header asks for the UI
+    /// thread, and a JUCE plugin with no editor open on Linux calls from a thread it runs its
+    /// messages on.
     fn off_realtime(&self, f: impl FnOnce() -> tresult) -> tresult {
         self.host_state.guarded(kResultFalse, || {
             if self.host_state.threads.is_realtime() {
@@ -101,7 +103,8 @@ impl Handler {
         })
     }
 
-    /// Runs `f` on what the plugin raised, from any thread but a realtime one, and wakes the app when it answers `kResultOk`.
+    /// Runs `f` on what the plugin raised, from any thread but a realtime one, and wakes the app
+    /// when it answers `kResultOk`.
     fn record(&self, f: impl FnOnce(&mut Raised) -> tresult) -> tresult {
         self.off_realtime(|| {
             if self.host_state.threads.main.is_current() {

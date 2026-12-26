@@ -1,6 +1,6 @@
-//! Private: the lock-free words of an instance's audio-thread role that more than one thread reads or writes:
-//! who holds the role, and whether the holder is inside a block. Their atomics become loom's under the loom cfg
-//! flag, so the `loom_` tests model the shipped code.
+//! Private: the lock-free words of an instance's audio-thread role that more than one thread reads
+//! or writes: who holds the role, and whether the holder is inside a block. Their atomics become
+//! loom's under the loom cfg flag, so the `loom_` tests model the shipped code.
 
 use sync::{AtomicBool, AtomicUsize, Ordering};
 
@@ -14,16 +14,17 @@ mod sync {
 /// The kind of hold a thread has on the audio-thread role, the low bit of the holder word.
 pub(crate) const VIA_ENTER: usize = 1;
 
-/// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1` for the
-/// main side (`deactivate`); 0 for nobody. A thread reads the word to ask whether it is the holder, so a
-/// thread other than the holder never reads the token as its own: the token's thread is shifted past the
-/// kind bit, and a thread number with its top bit clear loses nothing to the shift.
+/// Who holds the audio-thread role: `thread << 1 | VIA_ENTER` for `Processor::enter`, `thread << 1`
+/// for the main side (`deactivate`); 0 for nobody. A thread reads the word to ask whether it is the
+/// holder, so a thread other than the holder never reads the token as its own: the token's thread
+/// is shifted past the kind bit, and a thread number with its top bit clear loses nothing to the
+/// shift.
 ///
-/// Its accesses are `Relaxed`, because the one question asked is "is it me?" and a thread's number is stored by
-/// that thread only. A thread reads its own latest store to the word or a later one: while it holds the role no
-/// other thread stores (the next holder takes the role's lock first), so it reads its token; once it has released,
-/// every later value is 0 or another thread's. Nothing is published through the word: what a holder reads of an
-/// earlier one is ordered by the role's lock.
+/// Its accesses are `Relaxed`, because the one question asked is "is it me?" and a thread's number
+/// is stored by that thread only. A thread reads its own latest store to the word or a later one:
+/// while it holds the role no other thread stores (the next holder takes the role's lock first), so
+/// it reads its token; once it has released, every later value is 0 or another thread's. Nothing is
+/// published through the word: what a holder reads of an earlier one is ordered by the role's lock.
 pub(crate) struct HolderToken(AtomicUsize);
 
 impl HolderToken {
@@ -52,12 +53,14 @@ impl HolderToken {
     }
 }
 
-/// Whether a block is running: the plugin's process-time objects answer only then, and only the role's holder.
+/// Whether a block is running: the plugin's process-time objects answer only then, and only the
+/// role's holder.
 ///
-/// Only the holder of the role writes it, between taking the role's lock and letting it go, so a plain store does:
-/// no write races another. It guards nothing by itself across threads, since what a process-time object reaches is
-/// the holder's alone and [`HolderToken`] says who that is. The `Release` store and `Acquire` load let a thread
-/// the plugin starts during a block read the block as running, so that its call is counted.
+/// Only the holder of the role writes it, between taking the role's lock and letting it go, so a
+/// plain store does: no write races another. It guards nothing by itself across threads, since what
+/// a process-time object reaches is the holder's alone and [`HolderToken`] says who that is. The
+/// `Release` store and `Acquire` load let a thread the plugin starts during a block read the block
+/// as running, so that its call is counted.
 pub(crate) struct BlockOpen(AtomicBool);
 
 impl BlockOpen {
@@ -82,8 +85,9 @@ mod tests {
 
     use super::*;
 
-    /// Two threads take the role in turn under the role's lock, as `enter` and `deactivate` do: while one
-    /// holds it, the token names it and no other thread, and it is clear again before the lock is let go.
+    /// Two threads take the role in turn under the role's lock, as `enter` and `deactivate` do:
+    /// while one holds it, the token names it and no other thread, and it is clear again before the
+    /// lock is let go.
     #[test]
     fn loom_the_token_names_the_holder_under_the_roles_lock() {
         loom::model(|| {
@@ -115,8 +119,9 @@ mod tests {
         });
     }
 
-    /// The role passes between two threads under its lock, each running a block: a holder is let in only inside its
-    /// own block, finds the last holder's closed, and once it has released never reads itself as the holder.
+    /// The role passes between two threads under its lock, each running a block: a holder is let in
+    /// only inside its own block, finds the last holder's closed, and once it has released never
+    /// reads itself as the holder.
     #[test]
     fn loom_blocks_and_the_role_passes_between_threads() {
         loom::model(|| {

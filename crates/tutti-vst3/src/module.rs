@@ -16,8 +16,8 @@ use crate::error::{Call, Error, ErrorKind};
 use crate::factory::Factory;
 use crate::parking::Lot;
 
-/// What names one library file: its device and inode on unix (two hard links or bind mounts of one file are one
-/// image to the loader, so one slot), its canonical path elsewhere.
+/// What names one library file: its device and inode on unix (two hard links or bind mounts of one
+/// file are one image to the loader, so one slot), its canonical path elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum SlotKey {
     #[cfg(unix)]
@@ -38,9 +38,9 @@ impl SlotKey {
 
 static TABLE: Mutex<BTreeMap<SlotKey, Arc<PathSlot>>> = Mutex::new(BTreeMap::new());
 static PENDING: Mutex<Vec<Arc<ModuleData>>> = Mutex::new(Vec::new());
-/// Held for a whole drain, so a caller that finds the list empty because another caller took it waits for that
-/// caller's exit hooks to finish: the entry hook of a reopened image never runs before the exit hook of the
-/// image it replaces, whichever thread the marker's holder is.
+/// Locked for a whole drain, so a caller that finds the list empty because another caller took it
+/// waits for that caller's exit hooks to finish: the entry hook of a reopened image never runs
+/// before the exit hook of the image it replaces, whichever thread the marker's holder is.
 static DRAIN: Mutex<()> = Mutex::new(());
 
 impl std::fmt::Debug for PathSlot {
@@ -71,7 +71,8 @@ pub(crate) struct ModuleData {
     context: OnceLock<ComWrapper<FactoryContext>>,
     context_given: std::sync::atomic::AtomicBool,
     library: Option<Library>,
-    /// The parked-object lots of the plugins made from this module, freed after the library is unloaded.
+    /// The parked-object lots of the plugins made from this module, freed after the library is
+    /// unloaded.
     lots: Mutex<Vec<Arc<Lot>>>,
 }
 
@@ -95,8 +96,8 @@ impl ModuleData {
         self.factory.as_ptr()
     }
 
-    /// The host context for `setHostContext`, the first time it is asked for; `None` after that: a module's
-    /// factory is given its context once, by the first `Factory` of the module.
+    /// The host context for `setHostContext`, the first time it is asked for; `None` after that: a
+    /// module's factory is given its context once, by the first `Factory` of the module.
     pub(crate) fn host_context_once(&self) -> Option<&ComWrapper<FactoryContext>> {
         (!self
             .context_given
@@ -151,10 +152,52 @@ pub(crate) fn drain_pending(_main: MainThreadMarker) {
     }
 }
 
-/// A loaded VST 3 module: a library, its factory and its exit hook.
+/// A plugin file that has been loaded: the thing a factory and plugins come from.
 ///
-/// `Clone` adds a holder; every plugin holds one, so the library outlives its instances. The module is
-/// `Send + Sync`; its entry and exit hooks run on the main thread (see the [module docs](crate#threads)).
+/// A VST 3 *module* is a `.vst3` bundle folder, or a plain library file, containing the code of one
+/// or more plugins. Loading it runs that code, so only open files you trust.
+///
+/// `Clone` adds a user of the library. Every plugin keeps a clone, so the library stays loaded
+/// until the last plugin is dropped, even if you drop your own `Module` first. The module is
+/// `Send + Sync`. Its entry and exit hooks run on the main thread, as described under
+/// [Threads](crate#threads).
+///
+/// # Finding modules
+///
+/// Finding bundles is your app's. The binding names the folders a host searches ([`search_paths`])
+/// and where a bundle's binary is ([`module_binary`]), and scans no folder (on macOS
+/// `module_binary` reads the bundle's `Info.plist`). A bundle's `moduleinfo.json`
+/// ([`module_info_path`]) lists its classes without loading it (the `moduleinfo` feature reads it).
+///
+/// # Threads
+///
+/// The entry hook runs in [`open`](Module::open), which takes a
+/// [`MainThreadMarker`]. The SDK states no thread for the
+/// exit hook, so the binding runs it on the main thread. When the last user drops on any other
+/// thread, the library stays loaded, parked on a list, until the next main-thread call with a
+/// marker ([`Module::open`], [`Module::factory`], [`Module::raw_factory`], or creating, closing or
+/// dropping a plugin on the main thread) finishes it. A module opened again meanwhile never has its
+/// entry hook run before the exit hook of the load it replaces.
+///
+/// [`search_paths`]: crate::search_paths
+/// [`module_binary`]: crate::module_binary
+/// [`module_info_path`]: crate::module_info_path
+///
+/// This follows the SDK's `public.sdk/source/vst/hosting/module*.{cpp,h}`.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_vst3::Module;
+/// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+///
+/// let main = MainThreadMarker::new().expect("on the main thread");
+/// let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+/// for class in module.factory(main).class_infos()? {
+///     println!("{}", class?.name);
+/// }
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
 #[derive(Debug)]
 pub struct Module {
     pub(crate) data: ManuallyDrop<Arc<ModuleData>>,
@@ -170,26 +213,39 @@ fn io_error(
 }
 
 impl Module {
-    /// Opens the module at `path`: a `.vst3` bundle directory (its binary is loaded) or a library file.
+    /// Loads the module at `path`: a `.vst3` bundle folder, or a library file.
     ///
-    /// The entry hook (`ModuleEntry`, `bundleEntry` or `InitDll`) runs once when the first `Module` of a
-    /// library opens, under that library's own lock; a second `open` of it waits for the first and shares the
-    /// result. A library whose entry hook fails, or that then yields no factory, is unloaded (the exit hook runs
-    /// for the second case). The call is `[main-thread]` by its marker.
+    /// For a bundle, the binary inside it is loaded ([`module_binary`](crate::module_binary)).
+    ///
+    /// The *entry hook* (`ModuleEntry`, `bundleEntry` or `InitDll`) runs once, when the first
+    /// `Module` of a library is opened. A second `open` of a library that is loaded waits for the
+    /// first and shares its result. Two paths to one file (a bundle and its binary, or two hard
+    /// links) are one load. A library whose entry hook fails, or which then yields no factory, is
+    /// unloaded, and in the second case the exit hook runs.
+    ///
+    /// The binary's name comes from the path as given, as the SDK derives it. A bundle that is a
+    /// symlink to a versioned bundle (`Foo.vst3 -> Foo-1.2.vst3`) contains `Foo.so`, not
+    /// `Foo-1.2.so`.
     ///
     /// # Errors
     ///
-    /// All have "open the module":
+    /// The reason starts "open the module" and ends with `path`.
     ///
-    /// - [`ErrorKind::Io`]: the path cannot be made absolute or resolved (it does not exist, or it holds a NUL, which no file name does), or the library
-    ///   cannot be loaded (the file is not a library of this platform).
-    /// - [`ErrorKind::Incompatible`]: the library has no mandatory entry or exit hook, or no
+    /// - [`ErrorKind::Io`] if the path cannot be made absolute or resolved (it does not exist, or
+    ///   it holds a NUL, which no file name does), or if the library cannot be loaded (the file is
+    ///   not a library of this platform).
+    /// - [`ErrorKind::Incompatible`] if the library has no mandatory entry or exit hook, or no
     ///   `GetPluginFactory`: it is not a VST 3 module.
-    /// - [`ErrorKind::Refused`]: the entry hook answered `false`.
-    /// - [`ErrorKind::Malformed`]: `GetPluginFactory` answered null.
-    /// - [`ErrorKind::InvalidInput`], [`ErrorKind::Unsupported`]: `path` is a directory whose binary cannot be
-    ///   named, as [`module_binary`](crate::module_binary) fails (a path with no file name; an architecture the layout does
-    ///   not name).
+    /// - [`ErrorKind::Refused`] if the entry hook answered `false`.
+    /// - [`ErrorKind::Malformed`] if `GetPluginFactory` answered null.
+    /// - [`ErrorKind::InvalidInput`] or [`ErrorKind::Unsupported`] if `path` is a folder whose
+    ///   binary cannot be named, as [`module_binary`](crate::module_binary) fails (a path with no
+    ///   file name, or an architecture the layout does not name).
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// The entry hook is `ModuleEntry` on Linux, `bundleEntry` on macOS (both mandatory) and
+    /// `InitDll` on Windows (optional).
     ///
     /// # Examples
     ///
@@ -199,7 +255,7 @@ impl Module {
     ///
     /// let main = MainThreadMarker::new().expect("on the main thread");
     /// let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
-    /// // A second open of the same file shares the first one's library and entry hook.
+    /// // A second open of the same file shares the first one's library.
     /// let again = Module::open(main, module.path())?;
     /// assert_eq!(again.path(), module.path());
     /// # Ok::<(), tutti_vst3::Error>(())
@@ -260,48 +316,83 @@ impl Module {
         })
     }
 
-    /// The module's canonical library file: the same for the bundle's path and its binary's path.
+    /// Returns the library file, in canonical form.
+    ///
+    /// It is the same for a bundle's path and its binary's path.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.data.path
     }
 
-    /// The bundle the module is in, as the path of the first [`open`](Self::open) named it; `None` for a module that is
-    /// a single file.
+    /// Returns the bundle the module is in, as the first [`open`](Self::open) named it.
+    ///
+    /// Returns `None` for a module that is a single file.
     #[must_use]
     pub fn bundle(&self) -> Option<&Path> {
         self.data.bundle.as_deref()
     }
 
-    /// The module's factory, to read its classes and create plugins from. It borrows the module.
+    /// Returns the module's factory, from which you list classes and create plugins.
     ///
-    /// When the factory implements `IPluginFactory3`, the first `Factory` of a module calls `setHostContext`
-    /// (once per module, never again) with a context that answers `IHostApplication` only and carries no
-    /// per-host state; the run loop and the rest reach a plugin through its per-instance context, which
+    /// The factory borrows the module. Any number of them may exist at once.
+    ///
+    /// The first `Factory` of a module calls `setHostContext` once, if the factory has
+    /// `IPluginFactory3`. That context answers `IHostApplication` only and carries no per-host
+    /// state. The run loop and the rest reach a plugin through its own context, which
     /// [`Factory::create_plugin`] builds from a [`Host`](crate::Host).
     ///
-    /// The call is `[main-thread]` by its marker; it also finishes any exit hook that a drop off the main thread
-    /// left waiting.
+    /// This call also runs any exit hook that a drop off the main thread left waiting.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::Module;
+    /// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// let module = Module::open(main, path)?;
+    /// assert!(module.factory(main).class_infos()?.len() > 0);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn factory(&self, main: MainThreadMarker) -> Factory<'_> {
         drain_pending(main);
         Factory::new(self, main)
     }
 
-    /// The module's classes that stand in for older ones, each with those it replaces; empty when the module names
-    /// none.
+    /// Returns the module's classes that replace older ones, each with those it replaces.
     ///
-    /// They are read from the bundle's `moduleinfo.json`. A module without that file may have a factory class of
-    /// [`Category::PluginCompatibility`](crate::Category::PluginCompatibility), which is asked instead.
+    /// A project that asks for an old plugin that is no longer installed can be given the new one.
+    /// The list is empty when the module names none.
+    ///
+    /// The list is read from the bundle's `moduleinfo.json`. A module without that file may have a
+    /// factory class of [`Category::PluginCompatibility`](crate::Category::PluginCompatibility),
+    /// which is asked instead.
     ///
     /// # Errors
     ///
-    /// - "read the module info": [`ErrorKind::Io`] when the file cannot be read, [`ErrorKind::InvalidInput`] when it is
-    ///   longer than [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN), and [`ErrorKind::Malformed`] when it is not valid, with a
+    /// - "read the module info": [`ErrorKind::Io`] if the file cannot be read,
+    ///   [`ErrorKind::InvalidInput`] if it is longer than [`MAX_BLOB_LEN`](crate::MAX_BLOB_LEN),
+    ///   and [`ErrorKind::Malformed`] if it is not valid, with a
     ///   [`ModuleInfoError`](crate::ModuleInfoError) or the UTF-8 error as the source.
-    /// - "read the compatibility information": those of [`PluginCompatibility`](crate::PluginCompatibility), and
-    ///   [`ErrorKind::Malformed`] when what the class writes is not valid.
+    /// - "read the compatibility information": those of
+    ///   [`PluginCompatibility`](crate::PluginCompatibility), and [`ErrorKind::Malformed`] if what
+    ///   the class writes is not valid.
     /// - Those of [`Factory::class_infos`]. A class whose info is an error is passed over.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::Module;
+    /// # let main = tutti_vst3::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// let module = Module::open(main, "/usr/lib/vst3/Example.vst3")?;
+    /// for replacement in module.compatibility(main)? {
+    ///     println!("{} replaces {:?}", replacement.new_id, replacement.old_ids);
+    /// }
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     #[cfg(feature = "moduleinfo")]
     pub fn compatibility(
         &self,
@@ -310,9 +401,26 @@ impl Module {
         crate::moduleinfo::compatibility(self, main)
     }
 
-    /// The module's `IPluginFactory` as an opaque pointer, for a plugin interface the binding has no safe
-    /// method for. The pointer is the module's own reference: it is valid while the module lives (it is not
-    /// released when the pointer is dropped), and a caller that keeps it longer adds a reference of its own.
+    /// Returns the module's `IPluginFactory` as an opaque pointer.
+    ///
+    /// Use it for a plugin interface this crate has no safe method for. The pointer is the module's
+    /// own reference: it is valid while the module lives, and dropping the pointer releases
+    /// nothing. A caller that keeps it longer adds a reference of its own.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::Module;
+    /// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// let module = Module::open(main, path)?;
+    /// let pointer = module.raw_factory(main);
+    /// assert_eq!(module.raw_factory(main), pointer);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn raw_factory(&self, main: MainThreadMarker) -> NonNull<c_void> {
         drain_pending(main);
@@ -577,11 +685,12 @@ fn release_slot(key: &SlotKey, slot: &Arc<PathSlot>) {
 
 /// Where a bundle's binary and `moduleinfo.json` live.
 ///
-/// The layout is the portal's "Plugin Format": `<name>.vst3/Contents/<arch>-linux/<name>.so` on Linux,
-/// `<name>.vst3/Contents/<arch>-win/<name>.vst3` on Windows and `<name>.vst3/Contents/MacOS/<executable>` on
-/// macOS. Each function is a pure function of its arguments, except
-/// [`module_binary`](bundle::module_binary), which asks the file system which candidate exists (and, on macOS,
-/// reads `Info.plist`); the others build the path of any OS on any host, with that OS's separator.
+/// The layout is the portal's "Plugin Format": `<name>.vst3/Contents/<arch>-linux/<name>.so` on
+/// Linux, `<name>.vst3/Contents/<arch>-win/<name>.vst3` on Windows and
+/// `<name>.vst3/Contents/MacOS/<executable>` on macOS. Each function is a pure function of its
+/// arguments, except [`module_binary`](bundle::module_binary), which asks the file system which
+/// candidate exists (and, on macOS, reads `Info.plist`); the others build the path of any OS on any
+/// host, with that OS's separator.
 ///
 /// # Examples
 ///
@@ -624,22 +733,28 @@ pub(crate) mod bundle {
         }
     }
 
-    /// The `Contents` subfolders a host of `target_arch` (as `cfg(target_arch)` spells it) opens in a bundle
-    /// on `os`, in the order it tries them; empty on macOS, whose bundles have no architecture folder (one
-    /// `Contents/MacOS` holds a universal binary), and for an architecture the layout does not name.
+    /// Returns the architecture folders inside a bundle's `Contents` that a host opens, in the
+    /// order it tries them.
     ///
-    /// - Linux: `<uname -m>-linux`: `x86_64-linux`, `aarch64-linux`, `armv7l-linux` (`arm`), `i386-linux`
-    ///   (`x86`), `riscv64-linux`, `s390x-linux`, `loongarch64-linux` (`module_linux.cpp:129-153`).
-    /// - Windows: `x86_64-win`, `arm64-win` (`aarch64`) and `x86-win` have one each. An `arm64ec` host tries
-    ///   `arm64ec-win`, then `arm64x-win`, then `x86_64-win` (`module_win32.cpp:90-98`, `:161-171`,
-    ///   `:287-298`); the first that exists is the file the loader opens. A plain `arm64` host tries only
-    ///   `arm64-win`, as the SDK does.
+    /// An *architecture* is the kind of processor, such as `x86_64`. The list is empty on macOS,
+    /// whose bundles have no architecture folder (one `Contents/MacOS` contains a universal
+    /// binary), and for an architecture the layout does not name. `target_arch` is spelled as
+    /// `cfg(target_arch)` spells it.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// - Linux: `<uname -m>-linux`, that is `x86_64-linux`, `aarch64-linux`, `armv7l-linux`
+    ///   (`arm`), `i386-linux` (`x86`), `riscv64-linux`, `s390x-linux`, `loongarch64-linux`
+    ///   (`module_linux.cpp:129-153`).
+    /// - Windows: `x86_64-win`, `arm64-win` (`aarch64`) and `x86-win` have one each. An `arm64ec`
+    ///   host tries `arm64ec-win`, then `arm64x-win`, then `x86_64-win` (`module_win32.cpp:90-98`,
+    ///   `:161-171`, `:287-298`), and the first that exists is the file the loader opens. A plain
+    ///   `arm64` host tries only `arm64-win`, as the SDK does.
     ///
     /// # Examples
     ///
     /// ```
-    /// use tutti_vst3::bundle_architectures;
-    /// use tutti_vst3::Os;
+    /// use tutti_vst3::{bundle_architectures, Os};
     ///
     /// assert_eq!(
     ///     bundle_architectures(Os::Windows, "arm64ec"),
@@ -666,8 +781,18 @@ pub(crate) mod bundle {
         }
     }
 
-    /// The first architecture folder of this build's host ([`bundle_architectures`] for [`Os::current`]): `None`
-    /// where the layout names none.
+    /// Returns the first architecture folder this build of the host opens, or `None` where the
+    /// layout names none.
+    ///
+    /// It is the first of [`bundle_architectures`] for [`Os::current`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{bundle_architecture, Os};
+    ///
+    /// assert_eq!(bundle_architecture().is_none(), Os::current() == Os::MacOs);
+    /// ```
     #[must_use]
     pub fn bundle_architecture() -> Option<&'static str> {
         bundle_architectures(Os::current(), build_arch())
@@ -675,21 +800,36 @@ pub(crate) mod bundle {
             .copied()
     }
 
-    /// The path of the binary inside a `.vst3` bundle, by the layout of this OS ([`module_binary_candidates`]):
+    /// Returns the path of the binary inside a `.vst3` bundle, on this system.
     ///
-    /// - Linux: `<name>.vst3/Contents/<arch>-linux/<name>.so`;
-    /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`, the first of the host's
-    ///   [`bundle_architectures`] that is a file (an `arm64ec` host falls back to `arm64x-win`, then `x86_64-win`);
-    ///   when none is, the first;
-    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist` (**this reads that
-    ///   file**), else the bundle's name.
-    ///
-    /// `bundle` is the path the search found: the binary is named after its stem. The path need not exist.
+    /// The binary is named after the bundle's stem, and `bundle` need not exist. If no candidate is
+    /// a file, the first candidate is returned ([`module_binary_candidates`]).
     ///
     /// # Errors
     ///
-    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
-    /// [`ErrorKind::Unsupported`] on an architecture the layout does not name.
+    /// The reason starts "open the module".
+    ///
+    /// - [`ErrorKind::InvalidInput`] if `bundle` has no file name.
+    /// - [`ErrorKind::Unsupported`] on an architecture the layout does not name.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// - Linux: `<name>.vst3/Contents/<arch>-linux/<name>.so`.
+    /// - Windows: `<name>.vst3/Contents/<arch>-win/<name>.vst3`, the first of the host's
+    ///   [`bundle_architectures`] that is a file (an `arm64ec` host falls back to `arm64x-win`,
+    ///   then `x86_64-win`).
+    /// - macOS: `<name>.vst3/Contents/MacOS/<CFBundleExecutable>`, read from `Info.plist` (**this
+    ///   reads that file**), or else the bundle's name.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::module_binary;
+    ///
+    /// let binary = module_binary("/usr/lib/vst3/Example.vst3")?;
+    /// println!("{}", binary.display());
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn module_binary(bundle: impl AsRef<Path>) -> Result<PathBuf, Error> {
         let bundle = bundle.as_ref();
         let os = Os::current();
@@ -704,28 +844,30 @@ pub(crate) mod bundle {
         Ok(first_existing(candidates, |p| p.is_file()))
     }
 
-    /// The first of `candidates` for which `exists` holds, else the first. `candidates` is not empty.
+    /// The first of `candidates` for which `exists` holds, else the first. `candidates` is not
+    /// empty.
     fn first_existing(candidates: Vec<PathBuf>, exists: impl Fn(&Path) -> bool) -> PathBuf {
         let found = candidates.iter().position(|p| exists(p)).unwrap_or(0);
         candidates.into_iter().nth(found).unwrap_or_default()
     }
 
-    /// Every path [`module_binary`] may answer for a host of `target_arch` on `os`, in the order the loader
-    /// tries them: a pure function, so each OS's and each architecture's list is testable on any host.
+    /// Returns every path [`module_binary`] may answer for a host of `target_arch` on `os`, in the
+    /// order the loader tries them.
     ///
-    /// `executable` is the bundle's `CFBundleExecutable`, used on macOS only.
+    /// It reads nothing from disk. `executable` is the bundle's `CFBundleExecutable`, used on macOS
+    /// only.
     ///
     /// # Errors
     ///
-    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
-    /// [`ErrorKind::Unsupported`] when `os` is not macOS and [`bundle_architectures`] names none.
+    /// The reason starts "open the module".
+    ///
+    /// - [`ErrorKind::InvalidInput`] if `bundle` has no file name.
+    /// - [`ErrorKind::Unsupported`] if `os` is not macOS and [`bundle_architectures`] names none.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::path::Path;
-    /// use tutti_vst3::module_binary_candidates;
-    /// use tutti_vst3::Os;
+    /// use tutti_vst3::{module_binary_candidates, Os};
     ///
     /// let list = module_binary_candidates(Os::Windows, "arm64ec", "C:\\Plugins\\Synth.vst3", None)?;
     /// assert_eq!(list.len(), 3);
@@ -756,24 +898,26 @@ pub(crate) mod bundle {
             .collect()
     }
 
-    /// [`module_binary`] for `os` and one named `architecture`, from explicit values: a pure function, so every
-    /// OS's layout is testable on any host. The path is built with `os`'s separator.
+    /// Returns the binary's path for one system and one architecture folder.
+    ///
+    /// It is [`module_binary`] built from explicit values, so it reads nothing and every system's
+    /// layout can be computed on any system. The path is built with `os`'s separator.
     ///
     /// `architecture` is the name of the `Contents` subfolder (`None` on macOS, which has none).
-    /// `executable` is the bundle's `CFBundleExecutable`, used on macOS only; `None` there names the binary
-    /// after the bundle.
+    /// `executable` is the bundle's `CFBundleExecutable`, used on macOS only. `None` there names
+    /// the binary after the bundle.
     ///
     /// # Errors
     ///
-    /// "open the module": [`ErrorKind::InvalidInput`] when `bundle` has no file name;
-    /// [`ErrorKind::Unsupported`] when `os` is not macOS and `architecture` is `None`.
+    /// The reason starts "open the module".
+    ///
+    /// - [`ErrorKind::InvalidInput`] if `bundle` has no file name.
+    /// - [`ErrorKind::Unsupported`] if `os` is not macOS and `architecture` is `None`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use std::path::Path;
-    /// use tutti_vst3::module_binary_for;
-    /// use tutti_vst3::Os;
+    /// use tutti_vst3::{module_binary_for, Os};
     ///
     /// let linux = module_binary_for(Os::Linux, Some("x86_64-linux"), "/p/Synth.vst3", None)?;
     /// assert_eq!(linux.to_str(), Some("/p/Synth.vst3/Contents/x86_64-linux/Synth.so"));
@@ -827,8 +971,19 @@ pub(crate) mod bundle {
         })
     }
 
-    /// `Contents/Resources/moduleinfo.json` of a bundle: the file the opt-in `moduleinfo` feature parses.
-    /// The path is joined with the host's separator and need not exist.
+    /// Returns where a bundle keeps its `moduleinfo.json`: `Contents/Resources/moduleinfo.json`.
+    ///
+    /// The file lists the bundle's plugins without loading it, and the `moduleinfo` feature reads
+    /// it. The path is joined with the system's separator and need not exist.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::module_info_path;
+    ///
+    /// let path = module_info_path("Synth.vst3");
+    /// assert!(path.ends_with("Contents/Resources/moduleinfo.json"));
+    /// ```
     #[must_use]
     pub fn module_info_path(bundle: impl AsRef<Path>) -> PathBuf {
         let bundle = bundle.as_ref();

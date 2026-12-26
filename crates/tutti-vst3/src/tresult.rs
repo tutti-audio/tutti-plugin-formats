@@ -1,7 +1,7 @@
 //! Private: a plugin's `tresult`, decoded once.
 //!
-//! The values differ by platform and are the generated bindings' own (`kResultOk` and the rest); a value
-//! outside the set is [`Reading::Other`], which every call reads as [`ErrorKind::Malformed`].
+//! The values differ by platform and are the generated bindings' own (`kResultOk` and the rest); a
+//! value outside the set is [`Reading::Other`], which every call reads as [`ErrorKind::Malformed`].
 
 use tutti_vst3_sys::Steinberg::{
     kInternalError, kInvalidArgument, kNoInterface, kNotImplemented, kNotInitialized, kOutOfMemory,
@@ -49,7 +49,8 @@ pub(crate) fn read(result: tresult) -> Reading {
     }
 }
 
-/// The error of an action the plugin did not accept with `kResultOk`: its kind is what the answer says.
+/// The error of an action the plugin did not accept with `kResultOk`: its kind is what the answer
+/// says.
 pub(crate) fn refusal(operation: Call, result: tresult, reason: &'static str) -> Error {
     let kind = match read(result) {
         Reading::Ok | Reading::False | Reading::InvalidArgument | Reading::InternalError => {
@@ -71,8 +72,8 @@ pub(crate) fn only_ok(operation: Call, result: tresult, reason: &'static str) ->
     }
 }
 
-/// An action whose `kNotImplemented` is success, because the SDK's own base classes answer it for a call
-/// they do not use (`setIoMode`, `setProcessing`, the state calls).
+/// An action whose `kNotImplemented` is success, because the SDK's own base classes answer it for a
+/// call they do not use (`setIoMode`, `setProcessing`, the state calls).
 pub(crate) fn ok_or_not_implemented(
     operation: Call,
     result: tresult,

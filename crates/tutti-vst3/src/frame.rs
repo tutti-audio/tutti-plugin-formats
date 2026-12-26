@@ -1,21 +1,24 @@
-//! Private: the `IPlugFrame` a view is given (`iplugview.h:202-219`), and on Linux the run loop beside it.
+//! Private: the `IPlugFrame` a view is given (`iplugview.h:202-219`), and on Linux the run loop
+//! beside it.
 //!
-//! The frame is lent to the plugin with `setFrame`; a plugin may keep it (most `addRef` it) and call it from
-//! any thread, for as long as it likes. It is a [`PinnedWrapper`]: a count never frees it, the view's end
-//! makes it inert (every call answers `kResultFalse` and touches nothing) and retires it by its count
-//! (`parking.rs`): never freed while the module lives, since a thread of the plugin may be inside `resizeView`
-//! as the view ends. At the owner's count (never touched, or `setFrame(nullptr)` released it) it is parked for
-//! the next view to take back; still held, parked until the module unloads and never reused.
+//! The frame is lent to the plugin with `setFrame`; a plugin may keep it (most `addRef` it) and
+//! call it from any thread, for as long as it likes. It is a [`PinnedWrapper`]: a count never frees
+//! it, the view's end makes it inert (every call answers `kResultFalse` and touches nothing) and
+//! retires it by its count (`parking.rs`): never freed while the module lives, since a thread of
+//! the plugin may be inside `resizeView` as the view ends. At the owner's count (never touched, or
+//! `setFrame(nullptr)` released it) it is parked for the next view to take back; still in use,
+//! parked until the module unloads and never reused.
 //!
-//! `resizeView` runs on the main thread inside the plugin's call (from `attached`, from `onSize`, or from the
-//! plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view and the rect are checked,
-//! `getSize` is compared with the request, the app's [`HostGui`](HostGui) runs, and `onSize`
-//! is called when the view is still not at the size. A `resizeView` from inside that `onSize` is answered as any
-//! other. One that arrives while the app's `HostGui` runs answers `kResultFalse` and counts in
-//! `busy_calls`: the cell that holds the app's trait is busy.
+//! `resizeView` runs on the main thread inside the plugin's call (from `attached`, from `onSize`,
+//! or from the plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view
+//! and the rect are checked, `getSize` is compared with the request, the app's
+//! [`HostGui`](crate::HostGui) runs, and `onSize` is called when the view is still not at the size.
+//! A `resizeView` from inside that `onSize` is answered as any other. One that arrives while the
+//! app's `HostGui` runs answers `kResultFalse` and counts in `busy_calls`: the cell that holds the
+//! app's trait is busy.
 //!
-//! A call from another thread is refused (`kResultFalse`) and counted in `wrong_thread_calls`; the size it asked for
-//! is recorded in [`Notices::gui`](Notices::gui).
+//! A call from another thread is refused (`kResultFalse`) and counted in `wrong_thread_calls`; the
+//! size it asked for is recorded in [`Notices::view_resize`](crate::Notices::view_resize).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +39,8 @@ use crate::tresult::{Reading, read};
 
 /// What only the main thread touches of a frame: the view it is for, and the app's answer.
 pub(crate) struct Core {
-    /// The address of the view, which the plugin names in `resizeView`; 0 when the frame is unarmed.
+    /// The address of the view, which the plugin names in `resizeView`; 0 when the frame is
+    /// unarmed.
     pub(crate) view: usize,
     pub(crate) gui: Option<GuiHost>,
 }
@@ -64,7 +68,8 @@ impl Frame {
         })
     }
 
-    /// Arms a frame taken back from the lot for another view; the cores come back when the frame is busy.
+    /// Arms a frame taken back from the lot for another view; the cores come back when the frame is
+    /// busy.
     pub(crate) fn rearm(
         &self,
         main: MainThreadMarker,
@@ -78,8 +83,9 @@ impl Frame {
         Ok(())
     }
 
-    /// Makes the frame inert: every call answers a refusal from now on, and what it held of the app's is
-    /// dropped here, on the main thread (when a call runs inside the frame, as it returns).
+    /// Makes the frame inert: every call answers a refusal from now on, and what it had of the
+    /// app's is dropped here, on the main thread (when a call runs inside the frame, as it
+    /// returns).
     pub(crate) fn end(&self, main: MainThreadMarker) {
         self.ended.store(true, Ordering::Release);
         self.core.end(main);
@@ -91,10 +97,10 @@ impl Frame {
     }
 }
 
-/// The app's answer to a resize, with the frame's cell borrowed for exactly that call: a `resizeView` that
-/// arrives while the app's trait runs cannot be answered by it and is refused (`kResultFalse`, counted in
-/// `busy_calls`), as the SDK's host refuses one from inside its own window resize
-/// (`editorhost.cpp:408-415`).
+/// The app's answer to a resize, with the frame's cell borrowed for exactly that call: a
+/// `resizeView` that arrives while the app's trait runs cannot be answered by it and is refused
+/// (`kResultFalse`, counted in `busy_calls`), as the SDK's host refuses one from inside its own
+/// window resize (`editorhost.cpp:408-415`).
 fn ask_app(frame: &Frame, gui: &GuiHost, wanted: &RawRect) -> bool {
     frame
         .core

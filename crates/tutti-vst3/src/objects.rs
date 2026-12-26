@@ -1,11 +1,11 @@
 //! Private: the COM objects a plugin sees during `process` (`IEventList`, `IParameterChanges`,
 //! `IParamValueQueue`).
 //!
-//! A plugin may `addRef` any of them, keep it and call it later or from any thread. So each owns its arrays
-//! (nothing borrows the app's memory), checks a gate that is open only while a block runs, and honours a call
-//! only on the thread that holds the audio-thread role. Any other call answers the refusal and touches
-//! nothing. They are `PinnedWrapper`s: a count never frees them, [`Scratch`]'s drop does, after the plugin
-//! object is released and the role is gone.
+//! A plugin may `addRef` any of them, keep it and call it later or from any thread. So each owns
+//! its arrays (nothing borrows the app's memory), checks a gate that is open only while a block
+//! runs, and honours a call only on the thread that holds the audio-thread role. Any other call
+//! answers the refusal and touches nothing. They are `PinnedWrapper`s: a count never frees them,
+//! [`Scratch`]'s drop does, after the plugin object is released and the role is gone.
 
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -50,8 +50,8 @@ impl Gate {
         })
     }
 
-    /// Whether a block is running and the caller is the role holder. A call outside a block is refused
-    /// silently; a call from another thread during one is counted.
+    /// Whether a block is running and the caller is the role holder. A call outside a block is
+    /// refused silently; a call from another thread during one is counted.
     fn admit(&self) -> bool {
         if !self.open.get() {
             return false;
@@ -484,7 +484,8 @@ pub(crate) enum Fit {
     Changes,
 }
 
-/// What a set of process-time objects is built for: a parked set is taken back only for the same shape.
+/// What a set of process-time objects is built for: a parked set is taken back only for the same
+/// shape.
 #[derive(PartialEq)]
 struct Shape {
     input: BlockCapacity,
@@ -512,10 +513,11 @@ pub(crate) struct Bundle {
 
 /// The role's process-time objects: a [`Bundle`] it owns while it lives.
 ///
-/// A plugin may keep a pointer to an object past its block, with or without a count. The set is parked, inert
-/// (outside a block every method answers a refusal), in the plugin's lot, never freed while the module lives.
-/// If every object's count is at the owner's the next activation of the same shape takes the set back; if one is
-/// above it the set is kept until the module unloads and never reused.
+/// A plugin may keep a pointer to an object past its block, with or without a count. The set is
+/// parked, inert (outside a block every method answers a refusal), in the plugin's lot, never freed
+/// while the module lives. If every object's count is at the owner's the next activation of the
+/// same shape takes the set back; if one is above it the set is kept until the module unloads and
+/// never reused.
 pub(crate) struct Scratch {
     bundle: Option<Bundle>,
     host_state: Arc<HostState>,
@@ -678,8 +680,8 @@ impl Bundle {
             .map_or(std::ptr::null_mut(), |r| r.as_ptr())
     }
 
-    /// Copies the app's events and queues into the objects. The gate is closed, so no plugin call can see
-    /// the arrays change. On failure the objects are left empty.
+    /// Copies the app's events and queues into the objects. The gate is closed, so no plugin call
+    /// can see the arrays change. On failure the objects are left empty.
     ///
     /// Called on the role holder's thread, with the role's lock held, before `begin`.
     pub(crate) fn fill(
@@ -769,8 +771,8 @@ impl Bundle {
         self.gate.open.set(false);
     }
 
-    /// Copies what the plugin wrote into the app's lists, without allocating: what does not fit is counted in
-    /// the lists' `losses`. Gate closed; the caller holds the role.
+    /// Copies what the plugin wrote into the app's lists, without allocating: what does not fit is
+    /// counted in the lists' `losses`. Gate closed; the caller holds the role.
     pub(crate) fn copy_out(&self, events: &mut OutEvents, changes: &mut OutChanges) {
         // SAFETY: the gate is closed and the caller holds the role.
         let state = unsafe { self.out_events.state.get() };

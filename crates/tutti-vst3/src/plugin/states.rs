@@ -4,30 +4,30 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A state of a [`Plugin`](crate::Plugin): [`Inactive`], [`SetUp`], [`Active`]. Sealed.
+/// A state of a [`Plugin`](crate::Plugin): [`Inactive`], [`SetUp`] or [`Active`]. Sealed, so no
+/// other type implements it.
 pub trait State: sealed::Sealed {}
 
 /// A state of a plugin on the main thread. Sealed.
 pub trait Main: State {}
 
-/// The states before activation: bus queries are allowed. Sealed.
+/// A state before activation, in which buses can be changed. Sealed.
 pub trait PreActive: Main {}
 
-/// The state before a (re)configuration: initialized and connected, not active. `setupProcessing` must run
-/// ([`setup_processing`](crate::Plugin::setup_processing)) before the plugin is activated.
+/// The state of a new plugin: initialized and connected, not yet set up.
 ///
-/// A new plugin is `Inactive`, and so is a [`SetUp`] plugin handed back by
-/// [`Plugin::into_inactive`](crate::Plugin::into_inactive): VST 3 lets a host call `setupProcessing` again
-/// before activation, so every call of this state is valid after a setup too.
+/// [`setup_processing`](crate::Plugin::setup_processing) must run before the plugin is activated.
+/// A [`SetUp`] plugin returned by [`Plugin::into_inactive`](crate::Plugin::into_inactive) is
+/// `Inactive` again: VST 3 lets a host call `setupProcessing` again before activation.
 #[derive(Debug)]
 pub struct Inactive;
-/// The state after `setupProcessing` (Setup Done): the plugin can be activated.
+/// The state after `setupProcessing` ("Setup Done"): the plugin can be activated.
 #[derive(Debug)]
 pub struct SetUp;
-/// The state after `setActive(true)`.
+/// The state after `setActive(true)` ("Activated").
 #[derive(Debug)]
 pub struct Active;
-/// The audio-thread context of a view of the plugin (the audio thread holds the role).
+/// The context of a view used on the audio thread, while that thread has the role.
 #[derive(Debug)]
 pub struct Audio;
 

@@ -16,8 +16,8 @@ struct ProxyState {
     dst: Option<ComPtr<IConnectionPoint>>,
 }
 
-/// Sits between the two components: the plugin sees the proxy, never the other component, so the binding can
-/// refuse a message from the wrong thread.
+/// Sits between the two components: the plugin sees the proxy, never the other component, so the
+/// binding can refuse a message from the wrong thread.
 pub(crate) struct ConnectionProxy {
     host_state: Arc<HostState>,
     state: MainCell<ProxyState>,
@@ -35,8 +35,8 @@ impl ConnectionProxy {
         })
     }
 
-    /// The SDK's `ConnectionProxy::connect`: the destination is stored before `src.connect(this)`, and cleared
-    /// when `src` does not answer `kResultTrue`.
+    /// The SDK's `ConnectionProxy::connect`: the destination is stored before `src.connect(this)`,
+    /// and cleared when `src` does not answer `kResultTrue`.
     pub(crate) fn link(
         &self,
         this: *mut IConnectionPoint,

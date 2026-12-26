@@ -24,12 +24,28 @@ use crate::plugin::bus_index;
 use crate::plugin::{Main, Parts, direction_raw};
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-/// A MIDI 1.0 controller number as a mapping carries it (`CtrlNumber`, an `int16`): `0..kCountCtrlNumber`, the
-/// 128 controllers and past them the channel pressure and the pitch bend (`ivstmidicontrollers.h`).
+/// A MIDI 1.0 controller number as a mapping has it (`CtrlNumber`, an `int16`).
 ///
-/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent": a mapping never
-/// carries them, so they are the constants of [`LegacyMidiCcOut`](crate::LegacyMidiCcOut), and the
-/// validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than the max)".
+/// It is one of the 128 controllers, or past them the channel pressure and the pitch bend
+/// (`ivstmidicontrollers.h`): `0..kCountCtrlNumber`.
+///
+/// The numbers from `kCtrlProgramChange` (130) on are "extra for kLegacyMIDICCOutEvent". A mapping
+/// never has them, so they are the constants of [`LegacyMidiCcOut`](crate::LegacyMidiCcOut). The
+/// SDK's validator calls a plugin's answer for one "a wrong ControllerNumbers value (bigger than
+/// the max)".
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi1::control_change::ControllerNumber;
+/// use tutti_vst3::CtrlNumber;
+///
+/// // Controller 1 is the modulation wheel.
+/// let wheel = CtrlNumber::from(ControllerNumber::new(1).unwrap());
+/// assert_eq!(wheel.get(), 1);
+/// assert_eq!(CtrlNumber::PITCH_BEND.get(), 129);
+/// assert_eq!(CtrlNumber::new(130), None);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(min = 0, max = 129))]
 #[unit(Serde(feature = "serde"))]
@@ -50,21 +66,40 @@ impl From<ControllerNumber> for CtrlNumber {
     }
 }
 
-/// A MIDI 2.0 registered or assignable controller (`Midi2Controller`): a bank and an index, 7 bits each, and
-/// whether it is a registered one.
+/// A MIDI 2.0 controller: a bank and an index, and whether it is a registered one.
 ///
-/// The value is the crate's own packing of the 15 bits, `bank << 8 | registered << 7 | index`: [`new`](Self::new)
-/// and [`get`](Self::get) take and give it, and [`from_parts`](Self::from_parts) builds one from the three parts.
-/// It is **not** the SDK's memory layout. The C struct (`ivstmidimapping2.h`) is the bit-fields `bank` (bits 0 to
-/// 6), `registered` (bit 7), `index` (bits 8 to 14) and a reserved bit 15; the binding converts to it and
-/// back, so never send `get()` to the plugin or compare it with the C bytes.
+/// A *registered* controller has a meaning set by the MIDI standard; an *assignable* one is free
+/// for a maker to use. This is `Midi2Controller` in the SDK.
+///
+/// The value is this crate's own packing of 15 bits, `bank << 8 | registered << 7 | index`.
+/// [`new`](Self::new) and [`get`](Self::get) take and give it. It is **not** the SDK's memory
+/// layout, so never send `get()` to a plugin or compare it with the C bytes.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::Midi2Controller;
+///
+/// let c = Midi2Controller::from_parts(1, true, 2).unwrap();
+/// assert_eq!((c.bank(), c.registered(), c.index()), (1, true, 2));
+/// assert_eq!(Midi2Controller::from_parts(128, true, 0), None);
+/// ```
+///
+/// # Specification
+///
+/// The C struct (`ivstmidimapping2.h`) is the bit-fields `bank` (bits 0 to 6), `registered` (bit
+/// 7), `index` (bits 8 to 14) and a reserved bit 15. The binding converts to it and back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Unit)]
 #[unit(range(bits = 15))]
 #[unit(Serde(feature = "serde"))]
 pub struct Midi2Controller(u16);
 
 impl Midi2Controller {
-    /// The controller `index` of `bank`, registered or assignable; `None` for a bank or index above 127.
+    /// Creates the controller `index` of `bank`.
+    ///
+    /// Returns `None` for a bank or index above 127.
+    ///
+    /// See [`Midi2Controller`] for an example.
     #[must_use]
     pub const fn from_parts(bank: u8, registered: bool, index: u8) -> Option<Self> {
         if bank > 127 || index > 127 {
@@ -76,19 +111,25 @@ impl Midi2Controller {
         }
     }
 
-    /// The bank (the most significant byte of the controller).
+    /// Returns the bank, 0 to 127.
+    ///
+    /// See [`Midi2Controller`] for an example.
     #[must_use]
     pub const fn bank(self) -> u8 {
         (self.0 >> 8) as u8
     }
 
-    /// Whether the controller is a registered one, else an assignable one.
+    /// Returns whether the controller is a registered one, else an assignable one.
+    ///
+    /// See [`Midi2Controller`] for an example.
     #[must_use]
     pub const fn registered(self) -> bool {
         self.0 >> 7 & 1 == 1
     }
 
-    /// The index within the bank (the least significant byte).
+    /// Returns the index within the bank, 0 to 127.
+    ///
+    /// See [`Midi2Controller`] for an example.
     #[must_use]
     pub const fn index(self) -> u8 {
         (self.0 & 0x7F) as u8
@@ -102,7 +143,8 @@ impl Midi2Controller {
         raw
     }
 
-    /// The controller of the generated struct: a 7-bit bank and a 7-bit index cannot be out of range.
+    /// The controller of the generated struct: a 7-bit bank and a 7-bit index cannot be out of
+    /// range.
     fn from_raw(raw: RawMidi2Controller) -> Self {
         Self(
             (u16::from(raw.bank()) << 8)
@@ -112,7 +154,21 @@ impl Midi2Controller {
     }
 }
 
-/// A MIDI 1.0 controller assigned to a parameter (`Midi1ControllerParamIDAssignment`).
+/// A MIDI 1.0 controller and the parameter it should turn (`Midi1ControllerParamIDAssignment`).
+///
+/// [`PluginMidiMapping::midi1_assignments`] gives them.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi1::MidiChannel;
+/// use tutti_vst3::{CtrlNumber, Midi1Assignment};
+/// use tutti_vst3::tutti_param::ParamId;
+///
+/// let channel = MidiChannel::new(0).unwrap();
+/// let bend = Midi1Assignment::new(ParamId::new(11), 0, channel, CtrlNumber::PITCH_BEND);
+/// assert_eq!(bend.param, ParamId::new(11));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -128,7 +184,9 @@ pub struct Midi1Assignment {
 }
 
 impl Midi1Assignment {
-    /// The assignment of `controller` on `channel` of `bus` to `param`.
+    /// Creates the assignment of `controller` on `channel` of `bus` to `param`.
+    ///
+    /// See [`Midi1Assignment`] for an example.
     #[must_use]
     pub const fn new(
         param: ParamId,
@@ -145,7 +203,22 @@ impl Midi1Assignment {
     }
 }
 
-/// A MIDI 2.0 controller assigned to a parameter (`Midi2ControllerParamIDAssignment`).
+/// A MIDI 2.0 controller and the parameter it should turn (`Midi2ControllerParamIDAssignment`).
+///
+/// [`PluginMidiMapping::midi2_assignments`] gives them.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi1::MidiChannel;
+/// use tutti_vst3::{Midi2Assignment, Midi2Controller};
+/// use tutti_vst3::tutti_param::ParamId;
+///
+/// let controller = Midi2Controller::from_parts(1, true, 2).unwrap();
+/// let channel = MidiChannel::new(0).unwrap();
+/// let cutoff = Midi2Assignment::new(ParamId::new(7), 0, channel, controller);
+/// assert_eq!(cutoff.controller.index(), 2);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -161,7 +234,9 @@ pub struct Midi2Assignment {
 }
 
 impl Midi2Assignment {
-    /// The assignment of `controller` on `channel` of `bus` to `param`.
+    /// Creates the assignment of `controller` on `channel` of `bus` to `param`.
+    ///
+    /// See [`Midi2Assignment`] for an example.
     #[must_use]
     pub const fn new(
         param: ParamId,
@@ -178,7 +253,7 @@ impl Midi2Assignment {
     }
 }
 
-/// Which generation of the mapping interface the plugin has (`IMidiMapping2` replaces `IMidiMapping`).
+/// Which version of the mapping interface the plugin has (`IMidiMapping2` replaces `IMidiMapping`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -218,10 +293,68 @@ fn param_of(raw: u32) -> Result<ParamId, Error> {
     param_id(raw).ok_or_else(|| malformed("an assignment's parameter id is above 0x7FFFFFFF"))
 }
 
-/// The MIDI mapping of the plugin (`IMidiMapping` and `IMidiMapping2`): the view
-/// [`Plugin::midi_mapping`](crate::Plugin::midi_mapping) gives. The module docs are the guide.
+/// The knobs a plugin wants a MIDI controller to turn, such as the modulation wheel or a pedal.
 ///
-/// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
+/// A host asks once, then turns the matching parameter when the player moves the controller. Ask
+/// with [`Plugin::midi_mapping`](crate::Plugin::midi_mapping), which returns `None` for a plugin
+/// with no mapping.
+///
+/// # Examples
+///
+/// Which parameter should the modulation wheel turn?
+///
+/// ```
+/// use tutti_vst3::{BusChannel, CtrlNumber};
+/// use tutti_vst3::tutti_param::ParamId;
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_vst3::{Host, Module};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// # // The test plugin offers its optional interfaces only when a test asks for them.
+/// # // SAFETY: the library is the test plugin of this workspace.
+/// # let library = unsafe { libloading::Library::new(&path)? };
+/// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+/// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+/// # set(tutti_vst3_test_plugin::extras::extra_ext::MIDI_MAPPING);
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, path)?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.next().ok_or("no class")??;
+/// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+/// // `plugin` came from `Factory::create_plugin`.
+/// let mapping = plugin.midi_mapping().ok_or("no mapping")?;
+/// let wheel = CtrlNumber::new(1).ok_or("controller")?;
+/// let param = mapping.assignment(0, BusChannel::new(0), wheel)?;
+/// assert_eq!(param, ParamId::new(7));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # How it works
+///
+/// VST 3 has no events for MIDI controllers. A host turns a controller message into a change of the
+/// parameter the plugin names for it.
+///
+/// There are two generations of the interface, and each method needs its own: it is
+/// [`ErrorKind::Unsupported`] without. A MIDI 2.0 host asks for the newer one (VST 3.8.0) first and
+/// falls back to the old one; [`kind`](Self::kind) says which the plugin has.
+///
+/// The newer one lists every assignment, of MIDI 1.0 controllers and of MIDI 2.0 registered and
+/// assignable ones.
+///
+/// When the plugin raises
+/// [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED),
+/// ask for the assignments again.
+///
+/// # Errors
+///
+/// A failed call says "read the MIDI mapping". A parameter id above `0x7FFFFFFF` is
+/// [`ErrorKind::Malformed`] wherever it comes.
+///
+/// # Specification
+///
+/// `IMidiMapping` (`ivsteditcontroller.h`) and `IMidiMapping2` (`ivstmidimapping2.h`). Every call
+/// is `[UI-thread & Connected]`, and the view is `!Send`. Every state of the plugin offers it.
 pub struct PluginMidiMapping<'a, C> {
     legacy: Option<ComPtr<IMidiMapping>>,
     current: Option<ComPtr<IMidiMapping2>>,
@@ -251,8 +384,12 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         })
     }
 
-    /// Which interface the plugin has: [`MappingKind::Midi2`] if it has `IMidiMapping2`, as a MIDI 2.0 host
-    /// asks for it first.
+    /// Returns which interface the plugin has.
+    ///
+    /// It is [`MappingKind::Midi2`] if the plugin has `IMidiMapping2`, as a MIDI 2.0 host asks for
+    /// that first. With `Midi2`, use [`midi1_assignments`](Self::midi1_assignments) and
+    /// [`midi2_assignments`](Self::midi2_assignments); otherwise use
+    /// [`assignment`](Self::assignment).
     #[must_use]
     pub fn kind(&self) -> MappingKind {
         if self.current.is_some() {
@@ -262,15 +399,21 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         }
     }
 
-    /// The parameter the plugin prefers for the controller `controller` on the channel `channel` of the event
-    /// bus `bus` (`getMidiControllerAssignment`); an error when the plugin answers `kResultFalse` (no assignment).
+    /// Returns the parameter the plugin prefers for a controller (`getMidiControllerAssignment`).
+    ///
+    /// The controller is on the channel `channel` of the event bus `bus`.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping`; [`ErrorKind::InvalidInput`] for
-    /// a `bus` or `channel` that does not fit the header's `int32` and `int16`; the kind the plugin's `tresult`
-    /// names ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any answer but
-    /// `kResultOk` (`kResultFalse`: no assignment); [`ErrorKind::Malformed`] for a parameter id above `0x7FFFFFFF`.
+    /// - [`ErrorKind::Unsupported`]: the plugin has no `IMidiMapping`.
+    /// - [`ErrorKind::InvalidInput`]: `bus` or `channel` does not fit the header's `int32` and
+    ///   `int16`.
+    /// - The kind the plugin's `tresult` names, for any answer but `kResultOk`
+    ///   ([`ErrorKind::Refused`] for `kResultFalse`, which means no assignment, and for
+    ///   `kInvalidArgument` and `kInternalError`).
+    /// - [`ErrorKind::Malformed`]: the parameter id is above `0x7FFFFFFF`.
+    ///
+    /// See [`PluginMidiMapping`] for an example.
     pub fn assignment(
         &self,
         bus: usize,
@@ -297,19 +440,51 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         }
     }
 
-    /// Every MIDI 1.0 controller assignment of the plugin for `direction` (`getMidi1ControllerAssignments`).
+    /// Returns every MIDI 1.0 controller assignment for `direction`
+    /// (`getMidi1ControllerAssignments`).
     ///
-    /// The count call sizes an owned buffer the plugin fills ("the list is preallocated by the host"). The
-    /// iterator knows its length, is fused and clones; an entry that breaks a rule is that item's `Err` and the
-    /// others are read (`filter_map(Result::ok)` keeps the good ones).
+    /// The count call sizes a buffer that the plugin fills ("the list is preallocated by the
+    /// host"). The iterator knows its length, is fused and clones. A broken entry is that item's
+    /// `Err`, and the others are read; `filter_map(Result::ok)` keeps the good ones.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiMapping2`; the kind the plugin's `tresult`
-    /// names ([`ErrorKind::Refused`] for `kResultFalse`) when the fill call answers other than `kResultOk`;
-    /// [`ErrorKind::Malformed`] when the count is above 1,048,576 (2^20). An item is [`ErrorKind::Malformed`] when
-    /// its parameter id is above `0x7FFFFFFF`, its bus index is negative, its channel above 15 or its
-    /// controller number outside `0..130`.
+    /// The call fails with:
+    ///
+    /// - [`ErrorKind::Unsupported`]: the plugin has no `IMidiMapping2`;
+    /// - the kind the plugin's `tresult` names, when the fill call does not answer `kResultOk`
+    ///   ([`ErrorKind::Refused`] for `kResultFalse`);
+    /// - [`ErrorKind::Malformed`]: the count is above 1,048,576 (2^20).
+    ///
+    /// An item is [`ErrorKind::Malformed`] when its parameter id is above `0x7FFFFFFF`, its bus
+    /// index is negative, its channel is above 15 or its controller number is outside `0..130`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::Direction;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+    /// # set(tutti_vst3_test_plugin::extras::extra_ext::MIDI_MAPPING2);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.nth(2).ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mapping = plugin.midi_mapping().ok_or("no mapping")?;
+    /// let found: Vec<_> = mapping.midi1_assignments(Direction::Input)?.collect::<Result<_, _>>()?;
+    /// assert_eq!(found.len(), 2);
+    /// assert_eq!(found[0].controller.get(), 1); // the modulation wheel
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn midi1_assignments(&self, direction: Direction) -> Result<Midi1Assignments, Error> {
         let op = Call::MidiMapping;
         let current = self
@@ -346,12 +521,44 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
         Ok(Midi1Assignments(map.into_iter()))
     }
 
-    /// Every MIDI 2.0 controller assignment of the plugin for `direction` (`getMidi2ControllerAssignments`);
-    /// the same shape as [`midi1_assignments`](Self::midi1_assignments).
+    /// Returns every MIDI 2.0 controller assignment for `direction`
+    /// (`getMidi2ControllerAssignments`).
+    ///
+    /// It behaves as [`midi1_assignments`](Self::midi1_assignments) does.
     ///
     /// # Errors
     ///
-    /// As [`midi1_assignments`](Self::midi1_assignments), but an item cannot have a controller out of range.
+    /// As [`midi1_assignments`](Self::midi1_assignments), but an item cannot have a controller out
+    /// of range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::Direction;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+    /// # set(tutti_vst3_test_plugin::extras::extra_ext::MIDI_MAPPING2);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.nth(2).ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mapping = plugin.midi_mapping().ok_or("no mapping")?;
+    /// let first = mapping.midi2_assignments(Direction::Input)?.next().ok_or("none")??;
+    /// assert!(first.controller.registered());
+    /// assert_eq!((first.controller.bank(), first.controller.index()), (1, 2));
+    /// // The plugin assigns nothing to what it sends out.
+    /// assert_eq!(mapping.midi2_assignments(Direction::Output)?.len(), 0);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn midi2_assignments(&self, direction: Direction) -> Result<Midi2Assignments, Error> {
         let op = Call::MidiMapping;
         let current = self
@@ -388,7 +595,9 @@ impl<'a, C: Main> PluginMidiMapping<'a, C> {
     }
 }
 
-/// The MIDI 1.0 assignments of a plugin: see [`PluginMidiMapping::midi1_assignments`]. Owned: it borrows nothing.
+/// An iterator over MIDI 1.0 assignments, from [`PluginMidiMapping::midi1_assignments`].
+///
+/// It owns its items and borrows nothing.
 #[derive(Clone)]
 pub struct Midi1Assignments(std::vec::IntoIter<Midi1ControllerParamIDAssignment>);
 
@@ -425,7 +634,9 @@ impl Iterator for Midi1Assignments {
 impl ExactSizeIterator for Midi1Assignments {}
 impl FusedIterator for Midi1Assignments {}
 
-/// The MIDI 2.0 assignments of a plugin: see [`PluginMidiMapping::midi2_assignments`]. Owned: it borrows nothing.
+/// An iterator over MIDI 2.0 assignments, from [`PluginMidiMapping::midi2_assignments`].
+///
+/// It owns its items and borrows nothing.
 #[derive(Clone)]
 pub struct Midi2Assignments(std::vec::IntoIter<Midi2ControllerParamIDAssignment>);
 
@@ -460,10 +671,52 @@ impl Iterator for Midi2Assignments {
 impl ExactSizeIterator for Midi2Assignments {}
 impl FusedIterator for Midi2Assignments {}
 
-/// The MIDI learn of the plugin (`IMidiLearn` and `IMidiLearn2`): the view
-/// [`Plugin::midi_learn`](crate::Plugin::midi_learn) gives.
+/// "MIDI learn": the user moves a knob on a controller, and the plugin binds it to a setting.
 ///
-/// Every call is `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`.
+/// For that, the host must tell the plugin what the player is moving. Ask with
+/// [`Plugin::midi_learn`](crate::Plugin::midi_learn), which returns `None` for a plugin that cannot
+/// learn.
+///
+/// # Examples
+///
+/// Pass each controller the player moves on to the plugin:
+///
+/// ```
+/// use tutti_vst3::{BusChannel, CtrlNumber};
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_vst3::{Host, Module};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// # // The test plugin offers its optional interfaces only when a test asks for them.
+/// # // SAFETY: the library is the test plugin of this workspace.
+/// # let library = unsafe { libloading::Library::new(&path)? };
+/// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+/// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+/// # set(tutti_vst3_test_plugin::extras::extra_ext::MIDI_LEARN);
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, path)?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.next().ok_or("no class")??;
+/// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+/// let mut learn = plugin.midi_learn().ok_or("cannot learn")?;
+/// let wheel = CtrlNumber::new(1).ok_or("controller")?;
+/// // `true`: the plugin took the move to learn from.
+/// assert!(learn.live_input(0, BusChannel::new(0), wheel)?);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// After it learns, the plugin raises
+/// [`RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED`](crate::RestartFlags::MIDI_CC_ASSIGNMENT_CHANGED).
+/// Ask [`PluginMidiMapping`] for the assignments again then.
+///
+/// A failed call says "send live MIDI input to the plugin".
+///
+/// # Specification
+///
+/// `IMidiLearn` (`ivstmidilearn.h`) and `IMidiLearn2` (`ivstmidimapping2.h`). Every call is
+/// `[UI-thread & (Initialized | Connected)]`, and the view is `!Send`. Every state of the plugin
+/// offers it.
 pub struct PluginMidiLearn<'a, C> {
     legacy: Option<ComPtr<IMidiLearn>>,
     current: Option<ComPtr<IMidiLearn2>>,
@@ -493,23 +746,26 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         })
     }
 
-    /// Whether the plugin has `IMidiLearn2`, which a MIDI 2.0 host uses first.
+    /// Returns whether the plugin has `IMidiLearn2`, which a MIDI 2.0 host uses first.
     #[must_use]
     pub fn has_midi2(&self) -> bool {
         self.current.is_some()
     }
 
-    /// Tells the plugin of live input of the controller `controller` on the channel `channel` of the event
-    /// bus `bus` (`onLiveMIDIControllerInput`). `true` when the plugin took the input to learn from,
-    /// `false` when it did not (`kResultFalse`: it is not learning, or the channel is not the one it wants,
-    /// the answer to most live input).
+    /// Tells the plugin that the player moved a controller (`onLiveMIDIControllerInput`).
+    ///
+    /// Returns `true` when the plugin took the input to learn from. It returns `false` when it did
+    /// not (`kResultFalse`: it is not learning, or wants another channel), which is the answer to
+    /// most live input.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Unsupported`] when the plugin does not have `IMidiLearn`; [`ErrorKind::InvalidInput`] for a
-    /// `bus` or `channel` that does not fit; the kind the plugin's `tresult` names
-    /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`) for any answer but `kResultOk` and
-    /// `kResultFalse`.
+    /// - [`ErrorKind::Unsupported`]: the plugin has no `IMidiLearn`.
+    /// - [`ErrorKind::InvalidInput`]: `bus` or `channel` does not fit.
+    /// - The kind the plugin's `tresult` names, for any answer but `kResultOk` and `kResultFalse`
+    ///   ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`).
+    ///
+    /// See [`PluginMidiLearn`] for an example.
     pub fn live_input(
         &mut self,
         bus: usize,
@@ -529,10 +785,41 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
 
     /// Tells the plugin of live MIDI 1.0 controller input (`onLiveMidi1ControllerInput`).
     ///
+    /// Returns `true` or `false` as [`live_input`](Self::live_input) does.
+    ///
     /// # Errors
     ///
-    /// As [`live_input`](Self::live_input), with `IMidiLearn2` for the interface and no channel to refuse (a
-    /// [`MidiChannel`] fits); `true` and `false` as there.
+    /// As [`live_input`](Self::live_input), with `IMidiLearn2` as the interface needed. A
+    /// [`MidiChannel`] always fits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_midi1::MidiChannel;
+    /// use tutti_vst3::{CtrlNumber, Midi2Controller};
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+    /// # set(tutti_vst3_test_plugin::extras::extra_ext::MIDI_LEARN2);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.nth(2).ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mut learn = plugin.midi_learn().ok_or("cannot learn")?;
+    /// let channel = MidiChannel::new(0).ok_or("channel")?;
+    /// assert!(learn.live_midi1(0, channel, CtrlNumber::AFTER_TOUCH)?);
+    /// let cutoff = Midi2Controller::from_parts(0, true, 74).ok_or("controller")?;
+    /// assert!(learn.live_midi2(0, channel, cutoff)?);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn live_midi1(
         &mut self,
         bus: usize,
@@ -554,12 +841,15 @@ impl<'a, C: Main> PluginMidiLearn<'a, C> {
         )
     }
 
-    /// Tells the plugin of live MIDI 2.0 controller input (`onLiveMidi2ControllerInput`; the controller is
-    /// passed by value, 2 bytes as the header lays it out).
+    /// Tells the plugin of live MIDI 2.0 controller input (`onLiveMidi2ControllerInput`).
+    ///
+    /// The controller is passed by value, 2 bytes as the header lays it out.
     ///
     /// # Errors
     ///
     /// As [`live_midi1`](Self::live_midi1).
+    ///
+    /// See [`live_midi1`](Self::live_midi1) for an example.
     pub fn live_midi2(
         &mut self,
         bus: usize,

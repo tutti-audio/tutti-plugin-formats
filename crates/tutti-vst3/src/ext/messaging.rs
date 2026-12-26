@@ -9,23 +9,34 @@ use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
-/// An attribute's value (`IAttributeList`).
+/// One value in a message: a number, a text or a block of bytes (`IAttributeList`).
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::Value;
+///
+/// let count = Value::from(3i64);
+/// assert_eq!(count, Value::Int(3));
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Value {
-    /// `setInt` (a 64-bit integer).
+    /// A 64-bit integer (`setInt`).
     Int(i64),
-    /// `setFloat`.
+    /// A number (`setFloat`).
     Float(f64),
-    /// `setString`: text, with no NUL.
+    /// Text with no NUL (`setString`).
     String(String),
-    /// `setBinary`.
+    /// Bytes (`setBinary`).
     Binary(Vec<u8>),
 }
 
 impl Value {
-    /// The integer of an [`Int`](Self::Int), `None` for another kind.
+    /// Returns the integer of an [`Int`](Self::Int), `None` for another kind.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use tutti_vst3::Value;
@@ -41,7 +52,9 @@ impl Value {
         }
     }
 
-    /// The number of a [`Float`](Self::Float), `None` for another kind.
+    /// Returns the number of a [`Float`](Self::Float), `None` for another kind.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use tutti_vst3::Value;
@@ -57,7 +70,9 @@ impl Value {
         }
     }
 
-    /// The text of a [`String`](Self::String), `None` for another kind.
+    /// Returns the text of a [`String`](Self::String), `None` for another kind.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use tutti_vst3::Value;
@@ -73,7 +88,9 @@ impl Value {
         }
     }
 
-    /// The bytes of a [`Binary`](Self::Binary), `None` for another kind.
+    /// Returns the bytes of a [`Binary`](Self::Binary), `None` for another kind.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use tutti_vst3::Value;
@@ -132,10 +149,27 @@ fn name(text: &str, reason: &'static str) -> Result<CString, Error> {
     CString::new(text).map_err(|_| invalid(reason))
 }
 
-/// A keyed bag of values (`IAttributeList`): at most one value per key, in the order the keys were first set.
+/// The named values of a message (`IAttributeList`).
 ///
-/// With the `serde` feature it is a sequence of `(key, value)` pairs, and a deserialized list is checked as
-/// [`set`](Self::set) checks (a key twice keeps the last value).
+/// There is at most one value for each key, in the order the keys were first set.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{Attributes, Value};
+///
+/// let mut list = Attributes::new();
+/// list.set("voices", 8_i64)?;
+/// list.set("voices", 16_i64)?; // replaces
+/// assert_eq!(list.get("voices"), Some(&Value::Int(16)));
+/// assert_eq!(list.len(), 1);
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
+///
+/// # Features
+///
+/// With the `serde` feature it is a sequence of `(key, value)` pairs. A list that is read back is
+/// checked as [`set`](Self::set) checks, and a key twice keeps the last value.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -165,20 +199,35 @@ impl TryFrom<Vec<(String, Value)>> for Attributes {
 }
 
 impl Attributes {
-    /// An empty list.
+    /// Creates an empty list.
+    ///
+    /// See [`Attributes`] for an example.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Sets `key` to `value`, replacing the value it had (read it with [`get`](Self::get) first to keep it).
+    /// Sets `key` to `value`, replacing the value it had.
+    ///
+    /// Read it with [`get`](Self::get) first if you want to keep it. A float goes as it is, NaN and
+    /// infinities included (`setFloat` takes any `double`); a serde format that cannot write one
+    /// fails on it.
     ///
     /// # Errors
     ///
     /// With "build a message", [`ErrorKind::InvalidInput`] when `key` is empty or has a NUL, or a
-    /// [`Value::String`] has a NUL: the C interface cannot carry them. A float is carried as it is, NaN and
-    /// infinities included (`setFloat` takes
-    /// any `double`); a serde format that cannot write one fails on it.
+    /// [`Value::String`] has a NUL: the C interface cannot take them.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{Attributes, ErrorKind};
+    ///
+    /// let mut list = Attributes::new();
+    /// assert_eq!(list.set("", 1_i64).unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// assert!(list.set("name", "a\0b").is_err());
+    /// assert!(list.is_empty());
+    /// ```
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> Result<(), Error> {
         name(key, "an attribute's key is empty or has a NUL")?;
         let value = value.into();
@@ -195,30 +244,44 @@ impl Attributes {
         Ok(())
     }
 
-    /// The value of `key`.
+    /// Returns the value of `key`.
+    ///
+    /// See [`Attributes`] for an example.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
-    /// Removes `key`; the value it had.
+    /// Removes `key` and returns the value it had.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{Attributes, Value};
+    ///
+    /// let mut list = Attributes::new();
+    /// list.set("who", "host")?;
+    /// assert_eq!(list.remove("who"), Some(Value::from("host")));
+    /// assert_eq!(list.remove("who"), None);
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn remove(&mut self, key: &str) -> Option<Value> {
         let at = self.items.iter().position(|(k, _)| k == key)?;
         Some(self.items.remove(at).1)
     }
 
-    /// The keys and values, in the order the keys were first set.
+    /// Returns an iterator over the keys and values, in the order the keys were first set.
     pub fn iter(&self) -> AttributeIter<'_> {
         AttributeIter(self.items.iter())
     }
 
-    /// How many values the list holds.
+    /// Returns how many values the list has.
     #[must_use]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// Whether the list is empty.
+    /// Returns whether the list is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -234,7 +297,7 @@ impl<'a> IntoIterator for &'a Attributes {
     }
 }
 
-/// The keys and values of [`Attributes`], in the order they were first set.
+/// An iterator over the keys and values of [`Attributes`], in the order they were first set.
 #[derive(Clone, Debug)]
 pub struct AttributeIter<'a>(std::slice::Iter<'a, (String, Value)>);
 
@@ -260,10 +323,25 @@ impl ExactSizeIterator for AttributeIter<'_> {}
 
 impl std::iter::FusedIterator for AttributeIter<'_> {}
 
-/// A message (`IMessage`): an id and its attributes.
+/// A message to one half of a plugin: a name and some values (`IMessage`).
 ///
-/// With the `serde` feature it is `{ id, attributes }`, and a deserialized message is checked as
-/// [`new`](Self::new) checks.
+/// Send one with [`PluginMessaging::send`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::Message;
+///
+/// let mut message = Message::new("load sample")?;
+/// message.attributes_mut().set("path", "/samples/kick.wav")?;
+/// assert_eq!(message.id(), "load sample");
+/// # Ok::<(), tutti_vst3::Error>(())
+/// ```
+///
+/// # Features
+///
+/// With the `serde` feature it is `{ id, attributes }`, and a message that is read back is checked
+/// as [`new`](Self::new) checks.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -306,11 +384,20 @@ impl TryFrom<MessageData> for Message {
 }
 
 impl Message {
-    /// A message called `id` with no attributes.
+    /// Creates a message called `id`, with no attributes.
     ///
     /// # Errors
     ///
     /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ErrorKind, Message};
+    ///
+    /// assert_eq!(Message::new("").unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// assert!(Message::new("ping").is_ok());
+    /// ```
     pub fn new(id: impl Into<String>) -> Result<Self, Error> {
         let id = id.into();
         name(&id, "a message's id is empty or has a NUL")?;
@@ -320,7 +407,7 @@ impl Message {
         })
     }
 
-    /// The message's id.
+    /// Returns the message's id.
     #[must_use]
     pub fn id(&self) -> &str {
         &self.id
@@ -330,7 +417,20 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL; the id is kept.
+    /// With "build a message", [`ErrorKind::InvalidInput`] when `id` is empty or has a NUL. The old
+    /// id is kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::Message;
+    ///
+    /// let mut message = Message::new("ping")?;
+    /// assert!(message.set_id("").is_err());
+    /// message.set_id("pong")?;
+    /// assert_eq!(message.id(), "pong");
+    /// # Ok::<(), tutti_vst3::Error>(())
+    /// ```
     pub fn set_id(&mut self, id: impl Into<String>) -> Result<(), Error> {
         let id = id.into();
         name(&id, "a message's id is empty or has a NUL")?;
@@ -338,13 +438,13 @@ impl Message {
         Ok(())
     }
 
-    /// The message's attributes.
+    /// Returns the message's attributes.
     #[must_use]
     pub fn attributes(&self) -> &Attributes {
         &self.attributes
     }
 
-    /// The message's attributes, to set.
+    /// Returns the message's attributes, to set them.
     pub fn attributes_mut(&mut self) -> &mut Attributes {
         &mut self.attributes
     }
@@ -372,7 +472,7 @@ impl Message {
     }
 }
 
-/// Which half of a plugin a message goes to.
+/// Which half of a plugin a message goes to: the one that makes sound, or the one with the knobs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -383,10 +483,58 @@ pub enum Side {
     Controller,
 }
 
-/// The connection to a plugin's two halves (`IConnectionPoint`): the view
-/// [`Plugin::messaging`](crate::Plugin::messaging) gives. The module docs are the guide.
+/// A way to send a plugin a command of its own, for a plugin that takes them.
 ///
-/// Every call is `[UI-thread & Connected]`, and the view is `!Send`.
+/// A VST 3 plugin has two halves: the audio *component* and the *edit controller* behind its knobs.
+/// They talk to each other with messages, and a host can send one too. Ask with
+/// [`Plugin::messaging`](crate::Plugin::messaging).
+///
+/// The messages mean what the plugin says they mean: you need to know its names.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{Message, Side};
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_vst3::{Host, Module};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, path)?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.next().ok_or("no class")??;
+/// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+/// // `plugin` came from `Factory::create_plugin`.
+/// let mut message = Message::new("ping")?;
+/// message.attributes_mut().set("count", 3_i64)?;
+/// plugin.messaging().send(Side::Controller, &message)?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # The halves
+///
+/// [`Factory::create_plugin`](crate::Factory::create_plugin) connects the two halves through a
+/// proxy of the binding on each side, as the SDK's host does. A half may answer from inside its own
+/// `connect` or `notify`. The app does not see what the halves say to each other.
+///
+/// A plugin makes its messages with the host, which answers on the main thread only. A request from
+/// another thread, such as the audio thread, is refused. So is a `notify` from another thread,
+/// whose message is discarded. Both are counted in
+/// [`Counts::wrong_thread_calls`](crate::Counts::wrong_thread_calls).
+///
+/// A half may answer from inside its own `connect` or `notify`: the proxy is free during the call,
+/// so the reply gets through.
+///
+/// A [`Message`] is plain data: an id and an [`Attributes`] list of [`Value`]s. It becomes the
+/// plugin's `IMessage` when you [`send`](Self::send) it, and that object is lent for the one call.
+///
+/// A failed call says "build a message" or "send a message".
+///
+/// # Specification
+///
+/// `IConnectionPoint`, `IMessage` and `IAttributeList` (`ivstmessage.h`, `ivstattributes.h`). Every
+/// call is `[UI-thread & Connected]`, and the view is `!Send`. Every state of the plugin offers it.
 pub struct PluginMessaging<'a, C> {
     parts: Parts<'a>,
     _context: PhantomData<(C, *const ())>,
@@ -410,21 +558,28 @@ impl<'a, C: Main> PluginMessaging<'a, C> {
 
     /// Sends `message` to the half `to` (`IConnectionPoint::notify`).
     ///
-    /// The plugin is lent the message for the call, as the header's `notify` is (a message the plugin wants
-    /// later is copied out of it). The message is inert once `send` returns: a plugin that kept a pointer reads
-    /// refusals (a null id, a null attribute list). A plugin that touches the message's reference count
-    /// (`addRef`, `queryInterface`, or a `release` it does not own) may hold it, and a thread of the plugin may
-    /// call it at any time, so the binding parks the small object instead of freeing it (the next message takes
-    /// it back when the plugin's count is at the owner's and never when the plugin still holds it; see
+    /// The plugin is lent the message for the call only; a plugin that wants it later copies it.
+    /// Once `send` returns, a plugin that kept a pointer reads refusals (a null id, a null
+    /// attribute list).
+    ///
+    /// A plugin that touches the message's reference count may hold on to it and use it from a
+    /// thread of its own. The binding therefore parks the small object instead of freeing it, and
+    /// takes it back for the next message only when the plugin has let it go (see
     /// [`Counts::parked_objects`](crate::Counts::parked_objects)).
     ///
     /// # Errors
     ///
-    /// With "send a message", [`ErrorKind::Unsupported`] when the half has no `IConnectionPoint`, or no
-    /// such half exists (a plugin with no controller); [`ErrorKind::Refused`] (or the kind the answer names,
-    /// see the module docs) when it does not answer `kResultOk`; [`ErrorKind::InvalidInput`] when the message
-    /// cannot be turned into an `IMessage` (a message built by `Message::new` and the setters cannot fail
-    /// here).
+    /// With "send a message":
+    ///
+    /// - [`ErrorKind::Unsupported`]: the half has no `IConnectionPoint`, or there is no such half
+    ///   (a plugin with no controller).
+    /// - [`ErrorKind::Refused`], or the kind the answer names, when the plugin does not answer
+    ///   `kResultOk` ([`ErrorKind::WrongState`] for `kNotInitialized`, [`ErrorKind::OutOfMemory`]
+    ///   for `kOutOfMemory`, [`ErrorKind::Malformed`] for a code no header defines).
+    /// - [`ErrorKind::InvalidInput`]: the message cannot become an `IMessage`. A message built by
+    ///   [`Message::new`] and the setters cannot fail here.
+    ///
+    /// See [`PluginMessaging`] for an example.
     pub fn send(&mut self, to: Side, message: &Message) -> Result<(), Error> {
         let op = Call::SendMessage;
         let unsupported = || {

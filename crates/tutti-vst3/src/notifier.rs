@@ -1,21 +1,24 @@
-//! The wake protocol of the notice words: levels raised from any thread, taken by the app, and one wake per
-//! take.
+//! The wake protocol of the notice words: levels raised from any thread, taken by the app, and one
+//! wake per take.
 //!
 //! The protocol is two store-then-load pairs, so each side fences between them:
 //!
 //! - a raiser ORs its bits in, fences, then claims the wake (`wake_pending`);
 //! - the taker clears `wake_pending`, fences, then reads the words.
 //!
-//! Either the raiser's claim finds the flag still set (the taker has not cleared it yet, and reads the bits
-//! after), or the taker's reads find the bits: a bit is never lost with no wake coming for it.
+//! Either the raiser's claim finds the flag still set (the taker has not cleared it yet, and reads
+//! the bits after), or the taker's reads find the bits: a bit is never lost with no wake coming for
+//! it.
 //!
-//! What is queued apart from the words (the commands and edits, under their own lock) is flagged in `queued`, which
-//! the queue's writers set under that lock. A drain with no wake pending and nothing flagged has nothing to clear and
-//! nothing to read, so it takes no lock and writes nothing. It fences before it reads the two flags: a raise it does
-//! not see gets a wake after it, and what was queued before the drain it does see.
+//! What is queued apart from the words (the commands and edits, under their own lock) is flagged in
+//! `queued`, which the queue's writers set under that lock. A drain with no wake pending and
+//! nothing flagged has nothing to clear and nothing to read, so it takes no lock and writes
+//! nothing. It fences before it reads the two flags: a raise it does not see gets a wake after it,
+//! and what was queued before the drain it does see.
 //!
-//! The `loom_` tests here check every interleaving of the shipped code (one raiser, two raisers, a latest-value word,
-//! a queue); the role's holder token (`role_token.rs`) has its own, under the same cfg flag.
+//! The `loom_` tests here check every interleaving of the shipped code (one raiser, two raisers, a
+//! latest-value word, a queue); the role's holder token (`role_token.rs`) has its own, under the
+//! same cfg flag.
 
 use sync::{AtomicBool, AtomicU32, Ordering, fence};
 
@@ -55,15 +58,16 @@ impl<const N: usize> Notifier<N> {
         self.words[index].swap(value, Ordering::Release);
     }
 
-    /// Whether the app is to be woken for a notice raised just before: no wake is pending (one wake per take).
+    /// Whether the app is to be woken for a notice raised just before: no wake is pending (one wake
+    /// per take).
     pub(crate) fn wake_due(&self) -> bool {
         // Orders the raiser's write before its claim, against the taker's clear before its reads.
         fence(Ordering::SeqCst);
         !self.wake_pending.swap(true, Ordering::SeqCst)
     }
 
-    /// Starts a take: the next raise wakes again. Everything raised before this call's fence is read by the
-    /// reads after it, or its raiser sees the flag clear.
+    /// Starts a take: the next raise wakes again. Everything raised before this call's fence is
+    /// read by the reads after it, or its raiser sees the flag clear.
     pub(crate) fn begin_take(&self) {
         self.wake_pending.store(false, Ordering::SeqCst);
         fence(Ordering::SeqCst);
@@ -76,13 +80,14 @@ impl<const N: usize> Notifier<N> {
         self.queued.store(queued, Ordering::Relaxed);
     }
 
-    /// Whether the queue holds anything. A raise that is not seen here wakes the app, or already has.
+    /// Whether the queue holds anything. A raise that is not seen here wakes the app, or already
+    /// has.
     pub(crate) fn queued(&self) -> bool {
         self.queued.load(Ordering::Relaxed)
     }
 
-    /// Starts a drain of the queue: [`begin_take`](Self::begin_take) when a wake is pending, and whether there is
-    /// anything queued to read.
+    /// Starts a drain of the queue: [`begin_take`](Self::begin_take) when a wake is pending, and
+    /// whether there is anything queued to read.
     pub(crate) fn begin_queue_take(&self) -> bool {
         // Pairs with `wake_due`'s fence: a raiser whose claim this load misses claims after it and wakes. With no
         // claim seen there is no flag to clear.
@@ -106,8 +111,8 @@ mod tests {
 
     use super::*;
 
-    /// A wake is pending (the app was told and has not taken yet), a raiser raises while the app takes: a
-    /// raise that is not due a wake is seen by the take.
+    /// A wake is pending (the app was told and has not taken yet), a raiser raises while the app
+    /// takes: a raise that is not due a wake is seen by the take.
     #[test]
     fn loom_notices() {
         loom::model(|| {
@@ -132,8 +137,8 @@ mod tests {
         });
     }
 
-    /// Two raisers on a fresh notifier and no take: exactly one is told to wake the app, and both bits are
-    /// there for the take.
+    /// Two raisers on a fresh notifier and no take: exactly one is told to wake the app, and both
+    /// bits are there for the take.
     #[test]
     fn loom_two_raisers_one_wake() {
         loom::model(|| {
@@ -153,8 +158,8 @@ mod tests {
         });
     }
 
-    /// Two raisers while the app takes: no bit is lost, a take is followed by at most one more wake, and a
-    /// raiser that is not woken has its bit in the take or the next.
+    /// Two raisers while the app takes: no bit is lost, a take is followed by at most one more
+    /// wake, and a raiser that is not woken has its bit in the take or the next.
     #[test]
     fn loom_two_raisers_and_a_take() {
         loom::model(|| {
@@ -180,8 +185,8 @@ mod tests {
         });
     }
 
-    /// Two raisers of a queued item while the app drains, then drains again when it is woken: no item is lost, and
-    /// whatever the first drain leaves was given a wake.
+    /// Two raisers of a queued item while the app drains, then drains again when it is woken: no
+    /// item is lost, and whatever the first drain leaves was given a wake.
     #[test]
     fn loom_queue_drain() {
         loom::model(|| {
@@ -238,8 +243,8 @@ mod tests {
         });
     }
 
-    /// A latest-value word written twice while the app takes: what the take and the next one read ends with
-    /// the last value, and a store that gets no wake is in the take.
+    /// A latest-value word written twice while the app takes: what the take and the next one read
+    /// ends with the last value, and a store that gets no wake is in the take.
     #[test]
     fn loom_latest_word() {
         loom::model(|| {

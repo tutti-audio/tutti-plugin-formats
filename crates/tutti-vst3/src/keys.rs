@@ -1,16 +1,18 @@
-//! Private: a `keyboard_types::KeyboardEvent` as the three numbers `IPlugView::onKeyDown` and `onKeyUp` take.
+//! Private: a `keyboard_types::KeyboardEvent` as the three numbers `IPlugView::onKeyDown` and
+//! `onKeyUp` take.
 //!
 //! `onKeyDown (char16 key, int16 keyCode, int16 modifiers)` (`iplugview.h:165`, `:172`):
 //!
 //! - `key` is one UTF-16 unit of the typed character, or 0 for a key that types none;
-//! - `keyCode` is one of the SDK's `VirtualKeyCodes` (`base/keycodes.h:26-115`), 0 where VST 3 has no code;
+//! - `keyCode` is one of the SDK's `VirtualKeyCodes` (`base/keycodes.h:26-115`), 0 where VST 3 has
+//!   no code;
 //! - `modifiers` is the SDK's `KeyModifier` bits (`keycodes.h:145-151`).
 //!
-//! The codes are the same on every OS, bar the two `keycodes.h` marks (`KEY_CONTEXTMENU`, "Windows only", and
-//! `KEY_EQUALS`, "only occurs on a Mac") and the pair `KEY_CONTROL`/`KEY_SUPER` and the modifier bits
-//! `kCommandKey`/`kControlKey`, which the SDK defines per OS: `kCommandKey` is "Windows: ctrl key; macOS: cmd
-//! key" and `kControlKey` is "Windows: win key, macOS: ctrl key", so on macOS the two modifier keys of
-//! `keyboard_types` swap places.
+//! The codes are the same on every OS, bar the two `keycodes.h` marks (`KEY_CONTEXTMENU`, "Windows
+//! only", and `KEY_EQUALS`, "only occurs on a Mac") and the pair `KEY_CONTROL`/`KEY_SUPER` and the
+//! modifier bits `kCommandKey`/`kControlKey`, which the SDK defines per OS: `kCommandKey` is
+//! "Windows: ctrl key; macOS: cmd key" and `kControlKey` is "Windows: win key, macOS: ctrl key", so
+//! on macOS the two modifier keys of `keyboard_types` swap places.
 
 use keyboard_types::{Key, KeyboardEvent, Location, Modifiers, NamedKey};
 use tutti_vst3_sys::Steinberg::KeyModifier_::{kAlternateKey, kCommandKey, kControlKey, kShiftKey};
@@ -175,8 +177,8 @@ fn modifier_bits(modifiers: Modifiers) -> i16 {
 ///
 /// # Errors
 ///
-/// [`ErrorKind::InvalidInput`] for a character the `char16` of `onKeyDown` cannot hold: one outside the
-/// Basic Multilingual Plane, or several characters.
+/// [`ErrorKind::InvalidInput`] for a character the `char16` of `onKeyDown` cannot hold: one outside
+/// the Basic Multilingual Plane, or several characters.
 pub(crate) fn raw(event: &KeyboardEvent) -> Result<Raw, Error> {
     let (key, code) = match &event.key {
         Key::Character(text) => {

@@ -5,7 +5,9 @@ use tutti_buffers::ChannelCount;
 
 use crate::id::SpeakerMask;
 
-/// The kind of data a bus carries (`MediaTypes`).
+/// What a bus carries: audio or events (`MediaTypes`).
+///
+/// A *bus* is one of a plugin's inputs or outputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -27,7 +29,7 @@ pub enum Direction {
     Output,
 }
 
-/// The role of a bus (`BusTypes`).
+/// The role of a bus: main or auxiliary (`BusTypes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -38,7 +40,9 @@ pub enum BusType {
     Aux,
 }
 
-/// How a component is used (`IoModes`), given to `setIoMode` before `initialize`.
+/// How a plugin is going to be used (`IoModes`).
+///
+/// It is given to the plugin's `setIoMode` before `initialize`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -63,7 +67,27 @@ bitflags! {
     }
 }
 
-/// A bus a component declares (`BusInfo`).
+/// What a plugin says about one of its buses (`BusInfo`).
+///
+/// Read a plugin's buses with [`Plugin::buses`](crate::Plugin::buses).
+///
+/// # Examples
+///
+/// Describing a mono side chain, an extra input that steers an effect:
+///
+/// ```
+/// use tutti_buffers::ChannelCount;
+/// use tutti_vst3::{BusFlags, BusInfo, BusType, Direction, MediaType, SpeakerMask};
+///
+/// let mono = ChannelCount::from_count(1);
+/// let bus = BusInfo::new(MediaType::Audio, Direction::Input, mono, "Side chain")
+///     .with_kind(BusType::Aux)
+///     .with_arrangement(SpeakerMask::from_bits(1 << 19)) // kSpeakerM
+///     .with_flags(BusFlags::DEFAULT_ACTIVE);
+///
+/// assert_eq!(bus.kind, BusType::Aux);
+/// assert_eq!(bus.to_string(), "Side chain (input audio, aux, 1 channels)");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -74,9 +98,9 @@ pub struct BusInfo {
     pub direction: Direction,
     /// The channel count: audio channels, or the channels of an event bus (16 for a MIDI-like one).
     pub channels: ChannelCount,
-    /// An audio bus's speaker arrangement, as `getBusArrangement` answered it. `None` for an event bus, and for
-    /// an audio bus whose plugin declined to give one. A plugin's arrangement may count other than
-    /// [`channels`](Self::channels), which is what the bus's buffer carries.
+    /// An audio bus's speaker arrangement, as `getBusArrangement` answered it. `None` for an event
+    /// bus, and for an audio bus whose plugin declined to give one. A plugin's arrangement may
+    /// count other than [`channels`](Self::channels), which is what the bus's buffer carries.
     pub arrangement: Option<SpeakerMask>,
     /// The bus's name.
     pub name: String,
@@ -87,7 +111,9 @@ pub struct BusInfo {
 }
 
 impl BusInfo {
-    /// A bus of `channels` channels, main, with no flags and no arrangement.
+    /// Creates a main bus with no flags and no arrangement.
+    ///
+    /// See [`BusInfo`] for an example.
     #[must_use]
     pub fn new(
         media: MediaType,
@@ -106,21 +132,27 @@ impl BusInfo {
         }
     }
 
-    /// The bus's speaker arrangement.
+    /// Sets the bus's speaker arrangement (which speaker each channel feeds).
+    ///
+    /// See [`BusInfo`] for an example.
     #[must_use]
     pub fn with_arrangement(mut self, arrangement: SpeakerMask) -> Self {
         self.arrangement = Some(arrangement);
         self
     }
 
-    /// The bus's role.
+    /// Sets the bus's role.
+    ///
+    /// See [`BusInfo`] for an example.
     #[must_use]
     pub fn with_kind(mut self, kind: BusType) -> Self {
         self.kind = kind;
         self
     }
 
-    /// The bus's flags.
+    /// Sets what the bus is for.
+    ///
+    /// See [`BusInfo`] for an example.
     #[must_use]
     pub fn with_flags(mut self, flags: BusFlags) -> Self {
         self.flags = flags;
@@ -128,8 +160,22 @@ impl BusInfo {
     }
 }
 
-/// A bus and one of its channels, or all of them (`RoutingInfo`); the plugin's answer to
-/// [`routing_info`](crate::Plugin::routing_info) names where an input goes.
+/// One bus of a plugin, or one channel of it (`RoutingInfo`).
+///
+/// [`Plugin::routing_info`](crate::Plugin::routing_info) takes an input and answers the output it
+/// goes to.
+///
+/// # Examples
+///
+/// The second channel of the first event input:
+///
+/// ```
+/// use tutti_vst3::{MediaType, RoutingInfo};
+///
+/// let whole_bus = RoutingInfo::new(MediaType::Event, 0);
+/// assert_eq!(whole_bus.channel, None);
+/// assert_eq!(whole_bus.with_channel(1).channel, Some(1));
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -143,7 +189,9 @@ pub struct RoutingInfo {
 }
 
 impl RoutingInfo {
-    /// A route to `bus`, every channel of it.
+    /// Creates a route to every channel of bus `bus`.
+    ///
+    /// See [`RoutingInfo`] for an example.
     #[must_use]
     pub const fn new(media: MediaType, bus: u32) -> Self {
         Self {
@@ -153,7 +201,9 @@ impl RoutingInfo {
         }
     }
 
-    /// The route is to one channel of the bus.
+    /// Narrows the route to one channel of the bus.
+    ///
+    /// See [`RoutingInfo`] for an example.
     #[must_use]
     pub const fn with_channel(mut self, channel: u32) -> Self {
         self.channel = Some(channel);
@@ -193,7 +243,9 @@ impl fmt::Display for BusInfo {
     }
 }
 
-/// The plugin's answer to [`set_bus_arrangements`](crate::Plugin::set_bus_arrangements).
+/// Whether a plugin took the speaker arrangements the host proposed.
+///
+/// [`Plugin::set_bus_arrangements`](crate::Plugin::set_bus_arrangements) returns it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[must_use = "an adapted plugin has other arrangements than the proposed ones"]
@@ -205,12 +257,52 @@ pub enum ProposalReply {
     Adapted,
 }
 
-/// The buses of an activated plugin, read once when it was activated
-/// ([`bus_layout`](crate::Plugin::bus_layout)).
+/// The buses a plugin had when it was activated.
 ///
-/// A block carries one audio buffer for each *active* audio bus, in the order of `getBusInfo`: the
-/// `active_*` flags say which. An inactive bus has none; the binding gives the plugin a silent buffer of its own
-/// for it.
+/// [`Plugin::bus_layout`](crate::Plugin::bus_layout) returns it. It is read once, at activation.
+///
+/// A block of audio carries one buffer for each *active* audio bus, in the plugin's own order
+/// (`getBusInfo`). An inactive bus has none: the plugin is given a silent buffer for it behind the
+/// scenes.
+///
+/// The silent buffer of an inactive input is flagged silent.
+///
+/// # Examples
+///
+/// The test plugin has a stereo input, a mono side input that starts inactive, and a stereo output:
+///
+/// ```
+/// use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock};
+/// use tutti_vst3::tutti_units::{SampleRate, Samples};
+/// use tutti_vst3::{Direction, ProcessSetup};
+/// # use tutti_vst3::{Host, Module};
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, tutti_vst3_test_plugin::library_path())?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.filter_map(Result::ok).find(|c| c.is_effect()).ok_or("none")?;
+/// # let plugin = factory.create_plugin(&Host::new(main, "docs")?, &class.id)?;
+///
+/// let setup = ProcessSetup::new(
+///     MaxBlock::new(Samples::new(64)).ok_or("block")?,
+///     SampleRate::new(48_000.0).ok_or("rate")?,
+/// );
+/// let mut plugin = plugin.setup_processing::<f32>(setup)?;
+/// plugin.activate_default_buses()?;
+/// let (plugin, _processor) = plugin.activate(Default::default(), Default::default())?;
+///
+/// let layout = plugin.bus_layout();
+/// // Two audio inputs exist, and only the first is active.
+/// assert_eq!(layout.audio(Direction::Input).len(), 2);
+/// assert!(!layout.audio(Direction::Input)[1].is_active());
+/// let buffers: Vec<_> = layout.active_audio(Direction::Input).collect();
+/// assert_eq!(buffers, [ChannelCount::STEREO]);
+/// // The event buses are given as channel counts.
+/// assert_eq!(layout.events(Direction::Input).len(), 0);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct BusLayout {
     audio_inputs: Vec<AudioBusLayout>,
@@ -219,7 +311,8 @@ pub struct BusLayout {
     event_outputs: Vec<u32>,
 }
 
-/// One audio bus of a [`BusLayout`]: its channels, its arrangement and whether it was active at activation.
+/// One audio bus of a [`BusLayout`]: its channels, its arrangement and whether it was active at
+/// activation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AudioBusLayout {
     channels: ChannelCount,
@@ -247,7 +340,8 @@ impl AudioBusLayout {
         self.arrangement
     }
 
-    /// Whether the bus was active when the plugin was activated: only an active bus carries a buffer in a block.
+    /// Whether the bus was active when the plugin was activated: only an active bus carries a
+    /// buffer in a block.
     #[must_use]
     pub const fn is_active(&self) -> bool {
         self.active
@@ -276,7 +370,9 @@ impl BusLayout {
         }
     }
 
-    /// The audio buses of `direction`, in the order of `getBusInfo`.
+    /// Returns the audio buses of `direction`, in the plugin's own order (`getBusInfo`).
+    ///
+    /// See [`BusLayout`] for an example.
     #[must_use]
     pub fn audio(&self, direction: Direction) -> &[AudioBusLayout] {
         match direction {
@@ -285,7 +381,9 @@ impl BusLayout {
         }
     }
 
-    /// The channels of the buffer each *active* audio bus of `direction` carries in a block, in order.
+    /// Returns the channel count of each buffer a block carries for `direction`, in order.
+    ///
+    /// Only active audio buses are counted. See [`BusLayout`] for an example.
     pub fn active_audio(
         &self,
         direction: Direction,
@@ -296,7 +394,9 @@ impl BusLayout {
             .map(AudioBusLayout::channels)
     }
 
-    /// The channel counts of the event buses of `direction`.
+    /// Returns the channel count of each event bus of `direction`.
+    ///
+    /// See [`BusLayout`] for an example.
     #[must_use]
     pub fn events(&self, direction: Direction) -> &[u32] {
         match direction {

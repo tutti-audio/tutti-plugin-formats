@@ -1,8 +1,9 @@
-//! Lists the classes of a VST 3 module: `cargo run --example vst3_list_plugins -- path/to/Plugin.vst3`.
+//! Lists the plugins in a VST 3 module:
+//! `cargo run --example vst3_list_plugins -- path/to/Plugin.vst3`.
 //!
-//! It opens the module and prints each class its factory describes, with the sub-categories it declares. A
-//! class the binding cannot read (a string that is not UTF-8, a factory that declines) is printed as the error
-//! it is, and the listing goes on. Opening a module runs its code: list only modules you trust.
+//! It opens the module and prints each class (one kind of plugin) with its sub-categories, such as
+//! `Fx` for an effect. A class that cannot be read is printed as its error, and the listing goes
+//! on. Opening a module runs its code, so list only modules you trust.
 
 use std::error::Error as _;
 use std::process::ExitCode;

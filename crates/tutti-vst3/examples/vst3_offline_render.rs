@@ -1,13 +1,15 @@
-//! Runs a sine wave through a plugin without an audio device:
+//! Runs a sine wave through a plugin, with no audio device:
 //! `cargo run --example vst3_offline_render -- path/to/Plugin.vst3 [class name] [blocks]`.
 //!
-//! It opens the module, creates the plugin (the audio-effect class named, or the first), sets it up offline at
-//! 48 kHz, activates the buses the plugin flags default-active, feeds a 440 Hz sine into every active input
-//! channel, processes `blocks` blocks of 256 frames (200 by default) and prints the peak of the plugin's
-//! output. An instrument has no audio input and plays nothing here, so its peak is what it plays unprompted
-//! (often 0). One thread is both the main thread and the audio thread, as in an offline bounce. Opening a
-//! module runs its code: use only modules you trust. The blocks carry one buffer for each *active* bus, built
-//! from the layout the activation read; `realtime_host` shows the same on two threads.
+//! It creates the named audio-effect class, or the first one, and sets it up offline at 48 kHz. It
+//! switches on the buses (groups of channels) the plugin marks as active by default and feeds a
+//! 440 Hz sine into every active input channel. Then it processes `blocks` blocks of 256 frames
+//! (200 by default) and prints the peak of the output. An instrument has no audio input and gets
+//! no notes here, so its peak is often 0.
+//!
+//! One thread is both the main thread and the audio thread, as when rendering to a file.
+//! `vst3_realtime_host` shows the same with two threads. Opening a module runs its code, so use
+//! only modules you trust.
 
 use std::error::Error;
 use std::f32::consts::TAU;

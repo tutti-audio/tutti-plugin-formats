@@ -1,9 +1,10 @@
 //! Private: where a host object keeps what is not `Send`.
 //!
-//! `ComWrapper::new` needs `C: Send + Sync + 'static`, because a plugin may call `addRef`, `release` and any
-//! method from any thread, and the last `release` drops the payload on its thread. A host object's own
-//! fields are therefore `Arc`s, atomics and `MainCell`s; the app's trait objects and the plugin pointers the
-//! binding holds are inside a `MainCell`, reachable only on the main thread.
+//! `ComWrapper::new` needs `C: Send + Sync + 'static`, because a plugin may call `addRef`,
+//! `release` and any method from any thread, and the last `release` drops the payload on its
+//! thread. A host object's own fields are therefore `Arc`s, atomics and `MainCell`s; the app's
+//! trait objects and the plugin pointers the binding holds are inside a `MainCell`, reachable only
+//! on the main thread.
 
 use std::cell::{Cell, UnsafeCell};
 use std::mem;
@@ -38,9 +39,10 @@ impl<T> MainCell<T> {
         }
     }
 
-    /// Runs `f` on the value when the caller is in a main-thread context and the value is there and not
-    /// borrowed. Otherwise runs nothing: a wrong thread is counted in `wrong_thread_calls`, a re-entrant call in
-    /// `busy_calls`, and an emptied cell answers nothing and counts nothing (the plugin ended).
+    /// Runs `f` on the value when the caller is in a main-thread context and the value is there and
+    /// not borrowed. Otherwise runs nothing: a wrong thread is counted in `wrong_thread_calls`, a
+    /// re-entrant call in `busy_calls`, and an emptied cell answers nothing and counts nothing (the
+    /// plugin ended).
     pub(crate) fn with<R>(&self, host_state: &HostState, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
@@ -49,8 +51,8 @@ impl<T> MainCell<T> {
         self.borrow(host_state, f)
     }
 
-    /// As [`with`](Self::with), for the app's own call: the marker proves the main thread, so it is accepted
-    /// whatever the thread holds. A re-entrant call is still counted in `busy_calls`.
+    /// As [`with`](Self::with), for the app's own call: the marker proves the main thread, so it is
+    /// accepted whatever the thread holds. A re-entrant call is still counted in `busy_calls`.
     pub(crate) fn with_main<R>(
         &self,
         host_state: &HostState,
@@ -81,15 +83,15 @@ impl<T> MainCell<T> {
         Some(answer)
     }
 
-    /// Ends the cell: the value is dropped now, or, when a `with` is running on it, as that `with` returns.
-    /// Nothing the value holds outlives this call's caller by more than the running `with`. The marker is the
-    /// proof of the main thread.
+    /// Ends the cell: the value is dropped now, or, when a `with` is running on it, as that `with`
+    /// returns. Nothing the value holds outlives this call's caller by more than the running
+    /// `with`. The marker is the proof of the main thread.
     pub(crate) fn end(&self, _main: MainThreadMarker) {
         self.finish();
     }
 
-    /// As [`end`](Self::end), from a host callback: the caller must be in the main-thread context (else
-    /// counted in `wrong_thread_calls`, and nothing ends). Whether the cell ended.
+    /// As [`end`](Self::end), from a host callback: the caller must be in the main-thread context
+    /// (else counted in `wrong_thread_calls`, and nothing ends). Whether the cell ended.
     pub(crate) fn end_here(&self, host_state: &HostState) -> bool {
         if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
@@ -108,14 +110,14 @@ impl<T> MainCell<T> {
         }
     }
 
-    /// Whether a `with` of this cell is running: a host callback of the instance is on the stack. Only the
-    /// main thread's answer is meaningful, and only the main thread asks.
+    /// Whether a `with` of this cell is running: a host callback of the instance is on the stack.
+    /// Only the main thread's answer is meaningful, and only the main thread asks.
     pub(crate) fn is_busy(&self, _main: MainThreadMarker) -> bool {
         self.busy.get()
     }
 
-    /// Puts `value` in an emptied cell, to arm a recycled object again. The marker is the proof of the main
-    /// thread. Nothing moves, and `value` comes back, while a `with` runs on the cell.
+    /// Puts `value` in an emptied cell, to arm a recycled object again. The marker is the proof of
+    /// the main thread. Nothing moves, and `value` comes back, while a `with` runs on the cell.
     pub(crate) fn put(&self, main: MainThreadMarker, value: T) -> Result<(), T> {
         if self.is_busy(main) {
             return Err(value);
@@ -127,8 +129,8 @@ impl<T> MainCell<T> {
         Ok(())
     }
 
-    /// As [`put`](Self::put), from a host callback: the caller must be in the main-thread context (else counted
-    /// in `wrong_thread_calls`, and `value` comes back).
+    /// As [`put`](Self::put), from a host callback: the caller must be in the main-thread context
+    /// (else counted in `wrong_thread_calls`, and `value` comes back).
     pub(crate) fn put_here(&self, host_state: &HostState, value: T) -> Result<(), T> {
         if !(self.main.is_current() && !host_state.threads.in_audio_call()) {
             host_state.refuse_thread();
@@ -143,8 +145,8 @@ impl<T> MainCell<T> {
         Ok(())
     }
 
-    /// Moves the value out, unless a `with` is running on it: then nothing moves and `None` answers.
-    /// The marker is the proof of the main thread.
+    /// Moves the value out, unless a `with` is running on it: then nothing moves and `None`
+    /// answers. The marker is the proof of the main thread.
     pub(crate) fn take(&self, main: MainThreadMarker) -> Option<T> {
         if self.is_busy(main) {
             return None;

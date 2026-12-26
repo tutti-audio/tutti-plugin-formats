@@ -1,4 +1,5 @@
-//! The audio-thread half of an activated plugin: the [`Processor`] and the [`AudioThread`] it hands out.
+//! The audio-thread half of an activated plugin: the [`Processor`] and the [`AudioThread`] it hands
+//! out.
 
 use std::fmt;
 use std::mem::ManuallyDrop;
@@ -20,16 +21,161 @@ use crate::tresult::{Reading, read, refusal};
 use super::activation::{Activation, ActivationState, Tables};
 use super::buses::Layout;
 
-/// The audio-thread half of an activated plugin: `Send` and `Sync`, holds nothing of the app's and nothing
-/// main-thread. `Sync` so the counters ([`counts`](Self::counts)) read from any thread through `&self`; the role itself is taken with `&mut self`
-/// ([`enter`](Self::enter)), so one holder at a time. See the crate docs' [Threads](crate#threads) section.
+/// The half of an active plugin that goes to the audio thread and processes blocks.
 ///
-/// A `Processor` that outlives its [`Plugin`] answers [`ErrorKind::Gone`]. Dropping it while the [`Plugin`]
-/// lives frees nothing and runs no app code. When it is the last holder (the `Plugin` is gone) dropping it
-/// frees the activation and the app's `notify` closure on the dropping thread, so the app drops it off the
-/// audio thread.
+/// The *audio thread* is the thread your sound driver calls, which must never wait. You get a
+/// `Processor` from [`Plugin::activate`](crate::Plugin::activate). It is `Send` and `Sync`, so you
+/// can move it into the audio callback. It contains nothing of your app's and nothing that belongs
+/// to the main thread.
 ///
-/// [`Plugin`]: super::Plugin
+/// Call [`enter`](Self::enter) once per block to get an [`AudioThread`], and drop that at the end
+/// of the block. [`deactivate`](crate::Plugin::deactivate) and dropping the plugin wait for the
+/// block in progress, so keeping the `AudioThread` longer makes them wait longer.
+///
+/// Nothing in `enter`, `process`, `start_processing` or the other audio-thread calls allocates,
+/// frees, locks or waits. The lists are allocated at activation, and a full list is counted, never
+/// waited on ([`counts`](Self::counts)).
+///
+/// A `Processor` whose plugin is gone answers [`ErrorKind::Gone`]. Drop it on a control thread,
+/// after the audio stream has stopped: when it is the last user, dropping it frees the activation
+/// and your `notify` function on the dropping thread.
+///
+/// # Examples
+///
+/// Processing a block on a second thread:
+///
+/// ```
+/// use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
+/// use tutti_vst3::tutti_param::ParamId;
+/// use tutti_vst3::tutti_units::{Normalized, SampleRate, Samples};
+/// use tutti_vst3::{AudioBufferMut, AudioInput, BlockCapacity, ChangeCapacity, Error, ErrorKind};
+/// use tutti_vst3::{OutChanges, ParamPoint, ParamQueue, Process, ProcessSetup};
+/// # use tutti_vst3::{Host, Module};
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, tutti_vst3_test_plugin::library_path())?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.filter_map(Result::ok)
+/// #     .find(|c| c.is_effect()).ok_or("none")?;
+/// # let plugin = factory.create_plugin(&Host::new(main, "docs")?, &class.id)?;
+/// # let setup = ProcessSetup::new(
+/// #     MaxBlock::new(Samples::new(64)).ok_or("block")?,
+/// #     SampleRate::new(48_000.0).ok_or("rate")?,
+/// # );
+/// # let mut plugin = plugin.setup_processing::<f32>(setup)?;
+/// # plugin.activate_default_buses()?;
+/// let (plugin, mut processor) =
+///     plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
+///
+/// // This is the plugin's main thread, so `enter` refuses here.
+/// assert_eq!(processor.enter().unwrap_err().kind(), ErrorKind::WrongThread);
+///
+/// std::thread::scope(|scope| {
+///     scope.spawn(|| -> Result<(), Error> {
+///         let mut audio = processor.enter()?;
+///         assert!(!audio.is_processing());
+///
+///         let input = [0.5f32; 2 * 64];
+///         let mut output = [0.0f32; 2 * 64];
+///         let inputs = [AudioInput::from(
+///             Planes::new(&input, ChannelCount::STEREO).expect("two planes"),
+///         )];
+///         let mut outputs = [AudioBufferMut::from(
+///             PlanesMut::new(&mut output, ChannelCount::STEREO).expect("two planes"),
+///         )];
+///
+///         // The list takes the parameter changes the plugin writes (the test plugin has a meter).
+///         let mut changes = OutChanges::with_capacity(ChangeCapacity::default());
+///         let mut processing = audio.start_processing()?;
+///         processing.process(
+///             Process::<f32>::new(Samples::new(64))
+///                 .audio_inputs(&inputs)
+///                 .audio_outputs(&mut outputs)
+///                 .out_changes(&mut changes),
+///         )?;
+///
+///         // Change a parameter without processing any audio.
+///         let points = [ParamPoint::new(Samples::new(0), Normalized::new(0.25).expect("0..=1"))];
+///         processing.flush(&[ParamQueue::new(ParamId::new(7), &points)], &mut changes)?;
+///
+///         assert!(audio.is_processing());
+///         audio.reset()?; // clears delay lines and tails
+///         audio.stop_processing()?;
+///         assert_eq!(audio.counts(), Default::default());
+///         // The test plugin's gain starts at 1.0.
+///         assert_eq!(output, input);
+///         Ok(())
+///     })
+///     .join()
+///     .expect("the audio thread did not panic")
+/// })?;
+/// assert_eq!(processor.counts().events_lost, Default::default());
+/// drop(plugin);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # In a real-time host
+///
+/// The arrangement, which
+/// [`examples/vst3_realtime_host.rs`](https://github.com/tutti-audio/tutti-plugin-formats/blob/main/crates/tutti-vst3/examples/vst3_realtime_host.rs)
+/// runs end to end against any `.vst3` module:
+///
+/// 1. The main thread makes the [`Host`](crate::Host) with a
+///    [`with_notify`](crate::Host::with_notify) function, creates the plugin, sets it up, chooses
+///    its buses and activates it. It keeps the `Plugin<Active>`, which is `!Send`.
+/// 2. It moves the `Processor` into the audio thread's closure. The closure calls `enter` once per
+///    block and, at its end, *returns the `Processor`* (through `JoinHandle::join`), so it is
+///    dropped on a control thread.
+/// 3. The main thread [reads the notices](crate::Notices) on the wake or after a short timeout.
+///    It may do anything to the plugin meanwhile that
+///    [`Plugin`](crate::Plugin#while-the-audio-thread-is-processing) lists.
+/// 4. To stop, it tells the audio thread to end, joins it to get the `Processor` back, then
+///    deactivates and closes. `deactivate` stops processing itself.
+///
+/// The callback itself looks like this:
+///
+/// ```no_run
+/// use tutti_vst3::{AudioBufferMut, ErrorKind, Process, Processor};
+/// use tutti_vst3::tutti_buffers::{ChannelCount, PlanesMut};
+/// use tutti_vst3::tutti_units::Samples;
+///
+/// // One planar stereo block (the left channel first) for a plugin with a stereo output and no input.
+/// fn callback(processor: &mut Processor, block: &mut [f32]) {
+///     let frames = block.len() / 2;
+///     let mut audio = match processor.enter() {
+///         Ok(audio) => audio,
+///         Err(error) => {
+///             // `Gone` or `Busy` passes (the main thread is deactivating): silence for the block.
+///             // `WrongThread` never clears: it is a setup error, so report it.
+///             debug_assert!(error.kind() != ErrorKind::WrongThread, "{error}");
+///             block.fill(0.0);
+///             return;
+///         }
+///     };
+///     // Reaches the plugin only when it is not processing already.
+///     let Ok(mut processing) = audio.start_processing() else {
+///         block.fill(0.0);
+///         return;
+///     };
+///     let Ok(planes) = PlanesMut::new(block, ChannelCount::STEREO) else { return };
+///     let mut out = [AudioBufferMut::from(planes)];
+///     let _ = processing.process(Process::<f32>::new(Samples::new(frames)).audio_outputs(&mut out));
+/// }   // `audio` drops here: the role is released at the end of the block
+/// ```
+///
+/// # Sending notes and parameter changes
+///
+/// The events of a block borrow a slice of [`Timed<Event>`](tutti_events::Timed), and the parameter
+/// changes are a slice of [`ParamQueue`](crate::ParamQueue)s over slices of
+/// [`ParamPoint`](crate::ParamPoint)s. So the audio thread keeps one `Vec` of each, sized when it
+/// starts to the activation's input [`BlockCapacity`](crate::BlockCapacity). It clears them at the
+/// start of a block and pushes below the capacity, which never allocates.
+///
+/// A change made on the main thread (the app's own, or an edit from
+/// [`Plugin::take_edits`](crate::Plugin::take_edits)) travels in a bounded queue whose `try_send`
+/// refuses when full.
 pub struct Processor {
     pub(super) activation: Arc<Activation>,
     _control: ControlDrop<Processor>,
@@ -53,14 +199,19 @@ impl Processor {
 
     /// Takes the audio-thread role for one block, without waiting.
     ///
+    /// The *role* is the right to process, which one thread has at a time.
+    ///
     /// # Errors
     ///
-    /// [`ErrorKind::Gone`] when the activation has ended, [`ErrorKind::Busy`] when the role is held,
-    /// [`ErrorKind::WrongThread`] when this is the plugin's own main thread: not transient, so a caller that
-    /// gets it never gets anything else on that thread. A thread that is both main and audio thread (an offline
-    /// bounce) takes the role there with `Plugin::enter_on_main_thread(&mut processor)`, whose [`AudioThread`] also keeps
-    /// the plugin borrowed; an app whose audio callback runs on the plugin's own thread has the other remedy,
-    /// to run the callback on another thread.
+    /// - [`ErrorKind::Gone`] if the activation has ended.
+    /// - [`ErrorKind::Busy`] if the role is in use.
+    /// - [`ErrorKind::WrongThread`] if this is the plugin's own main thread. This does not pass:
+    ///   every call from that thread gets it. A thread that is both main and audio thread (an
+    ///   offline render) takes the role with
+    ///   [`Plugin::enter_on_main_thread`](crate::Plugin::enter_on_main_thread). An app whose audio
+    ///   callback runs on the plugin's thread may instead run the callback on another thread.
+    ///
+    /// See [`Processor`] for an example.
     pub fn enter(&mut self) -> Result<AudioThread<'_>, Error> {
         let guard = self.take(Thread::Audio)?;
         Ok(AudioThread {
@@ -98,46 +249,56 @@ impl Processor {
         Ok(guard)
     }
 
-    /// Every count of the activation in one value, readable from any thread. See [`ProcessorCounts`].
+    /// Returns what this activation refused or lost, from any thread. See [`ProcessorCounts`].
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         self.activation.counts()
     }
 }
 
-/// The counts of one activation, read with [`Processor::counts`] or [`AudioThread::counts`]: each cumulative
-/// from [`activate`] to the deactivation, never reset, and final from then on. A call made
-/// while no activation lives is in [`Counts`].
+/// What one activation refused or lost, on a realtime thread.
+///
+/// Read it with [`Processor::counts`] or [`AudioThread::counts`]. Each count runs from
+/// [`activate`] to the deactivation, is never reset, and is final from then on. Calls made while
+/// no activation lives are in [`Counts`]. Each event is counted once, where it happens, so adding
+/// the two readings never counts anything twice. A block that `process` refuses is not counted: its
+/// error is the report.
 ///
 /// [`Counts`]: super::reads::Counts
 /// [`activate`]: super::Plugin::activate
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ProcessorCounts {
-    /// Host callbacks refused for the thread they came from, made from a realtime thread (the plugin called
-    /// a main-thread callback from `process`). [`Counts::wrong_thread_calls`]
-    /// counts the others, so the two never add a call twice.
+    /// The plugin called the host from `process` through a callback that belongs to another thread,
+    /// and was refused.
+    ///
+    /// [`Counts::wrong_thread_calls`] counts the calls from other threads.
     ///
     /// [`Counts::wrong_thread_calls`]: super::reads::Counts::wrong_thread_calls
     pub wrong_thread_calls: u64,
-    /// Host callbacks that panicked on a realtime thread (an app trait the plugin called from `process`; the
-    /// panic never reached C). [`Counts::panics`] counts the others.
+    /// Host callbacks that panicked on a realtime thread (your code, called by the plugin from
+    /// `process`). The panic never reached C.
+    ///
+    /// [`Counts::panics`] counts the others.
     ///
     /// [`Counts::panics`]: super::reads::Counts::panics
     pub panics: u64,
-    /// The sizes an editor asked for from a realtime thread that were dropped because the cell was held: the
-    /// carrier never waits. [`Counts::view_resizes_lost`] counts the others.
+    /// Editor sizes asked for from a realtime thread and dropped, because the place to keep them
+    /// was in use.
+    ///
+    /// [`Counts::view_resizes_lost`] counts the others.
     ///
     /// [`Counts::view_resizes_lost`]: super::reads::Counts::view_resizes_lost
     pub view_resizes_lost: Losses,
-    /// The events the plugin wrote that the process lists refused.
+    /// Events the plugin wrote that the lists refused: more than the activation's capacity, or
+    /// something VST 3 does not allow.
     pub events_lost: Losses,
-    /// The parameter points the plugin wrote that the process lists refused.
+    /// Parameter points the plugin wrote that the lists refused.
     pub changes_lost: Losses,
 }
 
-/// One activation's part of the instance's realtime totals: from the totals at activation to those at
-/// deactivation.
+/// One activation's part of the instance's realtime totals: from the totals at activation to those
+/// at deactivation.
 #[derive(Debug)]
 pub(super) struct Span {
     from: RealtimeTotals,
@@ -190,11 +351,22 @@ impl Activation {
     }
 }
 
-/// The audio-thread role, held: `[processing-thread]` calls.
+/// The right to process blocks, for one block.
 ///
-/// Made by [`Processor::enter`] (on another thread than the plugin's) or [`Plugin::enter_on_main_thread`] (on the
-/// plugin's own, borrowing it), released when dropped. Forgetting it leaves the role held for good (a
-/// deadlock, not undefined behaviour). It is `!Send`.
+/// Each of its calls is one VST 3 marks `[processing-thread]`. You get it from [`Processor::enter`]
+/// (on another thread than the plugin's) or [`Plugin::enter_on_main_thread`] (on the plugin's own).
+/// Dropping it releases the role. Forgetting it (`mem::forget`) leaves the role in use for good,
+/// which is a deadlock and not undefined behavior. It is `!Send`.
+///
+/// # Marked as real-time
+///
+/// Every audio-thread call into the plugin runs inside a
+/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope), nested in your own if you entered one. So a
+/// blocking `tutti_rt_lock` lock or a freed `ControlDrop` there panics in a debug build. Calls
+/// under [`ProcessMode::Offline`] enter none, since an offline plugin
+/// may block. Main-thread calls enter none either.
+///
+/// See [`Processor`] for an example.
 ///
 /// [`Plugin::enter_on_main_thread`]: super::Plugin::enter_on_main_thread
 pub struct AudioThread<'a> {
@@ -211,11 +383,11 @@ pub(super) enum Thread {
     Plugin,
 }
 
-/// Marks the calling thread as inside an audio-thread call into the plugin, for the call's duration: it enters a
-/// [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own, if it entered one) unless the setup is
-/// offline, and on the
-/// plugin's own thread (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the
-/// audio thread's, not the main thread's.
+/// Marks the calling thread as inside an audio-thread call into the plugin, for the call's
+/// duration: it enters a [`RealtimeScope`](tutti_rt_scope::RealtimeScope) (nested in the app's own,
+/// if it entered one) unless the setup is offline, and on the plugin's own thread
+/// (`enter_on_main_thread`) it also marks that a host callback the plugin makes there is the audio
+/// thread's, not the main thread's.
 struct AudioCall<'a> {
     here: Option<&'a HostState>,
     _scope: Option<tutti_rt_scope::RealtimeScope>,
@@ -270,28 +442,30 @@ impl Drop for AudioThread<'_> {
 }
 
 impl<'a> AudioThread<'a> {
-    /// Whether the plugin is processing.
+    /// Returns `true` if the plugin is processing. See [`Processor`] for an example.
     #[must_use]
     pub fn is_processing(&self) -> bool {
         self.guard.processing
     }
 
-    /// Every count of the activation, as [`Processor::counts`] reads them.
+    /// Returns the counts of this activation, as [`Processor::counts`] reads them.
     #[must_use]
     pub fn counts(&self) -> ProcessorCounts {
         self.activation.counts()
     }
 
-    /// Starts processing (`setProcessing(true)`) unless the plugin is processing already, and gives the
-    /// handle that processes blocks.
+    /// Tells the plugin that blocks are coming (`setProcessing(true)`), and returns the handle that
+    /// processes them.
     ///
-    /// The plugin keeps processing after the [`Processing`] drops, and across role holders, until
-    /// [`stop_processing`](Self::stop_processing) or deactivation: a callback calls this once per block, and
-    /// only the first call reaches the plugin.
+    /// The plugin stays processing after the [`Processing`] drops, and from one `AudioThread` to
+    /// the next, until [`stop_processing`](Self::stop_processing) or deactivation. So a callback
+    /// calls this once per block, and only the first call reaches the plugin.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers anything but `kResultOk` or `kNotImplemented`.
+    /// [`ErrorKind::Refused`] if the plugin answers anything but `kResultOk` or `kNotImplemented`.
+    ///
+    /// See [`Processor`] for an example.
     pub fn start_processing(&mut self) -> Result<Processing<'_, 'a>, Error> {
         if !self.guard.processing {
             let _call = AudioCall::begin(self.activation, self.here);
@@ -307,12 +481,16 @@ impl<'a> AudioThread<'a> {
         Ok(Processing { audio: self })
     }
 
-    /// Stops processing (`setProcessing(false)`); nothing when the plugin is not processing. Allowed without
-    /// a `process` between the two.
+    /// Tells the plugin that no more blocks are coming (`setProcessing(false)`).
+    ///
+    /// It does nothing if the plugin is not processing, and needs no `process` in between.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] as for `start_processing`; the plugin then counts as processing still.
+    /// [`ErrorKind::Refused`] as for [`start_processing`](Self::start_processing). The plugin then
+    /// counts as processing still.
+    ///
+    /// See [`Processor`] for an example.
     pub fn stop_processing(&mut self) -> Result<(), Error> {
         if !self.guard.processing {
             return Ok(());
@@ -329,17 +507,20 @@ impl<'a> AudioThread<'a> {
         Ok(())
     }
 
-    /// Clears the plugin's audio state (its delay lines and tails): `setProcessing(false)` then
-    /// `setProcessing(true)`, which ivstaudioprocessor.h names for this ("this could be used to reset some
-    /// buffers (like Delay line or Reverb)"). The plugin is processing afterwards, as before the call.
+    /// Clears the plugin's audio state, such as delay lines and reverb tails.
     ///
-    /// Nothing is called when the plugin is not processing: it was told so when it stopped, or never started.
+    /// It calls `setProcessing(false)` and then `setProcessing(true)`, which `ivstaudioprocessor.h`
+    /// names for this ("this could be used to reset some buffers (like Delay line or Reverb)"). The
+    /// plugin is processing afterwards, as before. Nothing is called if the plugin is not
+    /// processing.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when either call is refused. A refused stop leaves the plugin processing and
-    /// nothing cleared; after a refused start it is not processing, and the next
+    /// [`ErrorKind::Refused`] if either call is refused. A refused stop leaves the plugin
+    /// processing and nothing cleared. After a refused start it is not processing, and the next
     /// [`start_processing`](Self::start_processing) asks again.
+    ///
+    /// See [`Processor`] for an example.
     pub fn reset(&mut self) -> Result<(), Error> {
         if !self.guard.processing {
             return Ok(());
@@ -349,12 +530,12 @@ impl<'a> AudioThread<'a> {
     }
 }
 
-/// The audio thread's handle while the plugin is processing, from
-/// [`AudioThread::start_processing`]: the only way to [`process`](Self::process) or
-/// [`flush`](Self::flush).
+/// The handle that processes blocks while the plugin is processing.
 ///
-/// It borrows the [`AudioThread`], so nothing stops the plugin while it lives. Dropping it leaves the plugin
-/// processing: [`AudioThread::stop_processing`] stops it.
+/// It comes from [`AudioThread::start_processing`], and is the only way to
+/// [`process`](Self::process) or [`flush`](Self::flush). It borrows the [`AudioThread`], so nothing
+/// stops the plugin while it lives. Dropping it leaves the plugin processing:
+/// [`AudioThread::stop_processing`] stops it.
 pub struct Processing<'t, 'a> {
     audio: &'t mut AudioThread<'a>,
 }
@@ -366,31 +547,46 @@ impl fmt::Debug for Processing<'_, '_> {
 }
 
 impl Processing<'_, '_> {
-    /// Processes one block.
+    /// Processes one block: the plugin reads the inputs, events and changes and writes its outputs.
     ///
     /// # Errors
     ///
-    /// "process a block". [`ErrorKind::InvalidInput`], the plugin not called: a frame count above the largest block; a number
-    /// of buffers that is not the number of active audio buses (an inactive bus is given the binding's own
-    /// silent buffer), or channel counts that differ from `getBusInfo`; a buffer that does not hold `frames`; a sample type other
-    /// than the configured one; input events for another block length, more than the activation's capacity,
-    /// unsorted, or with a bus, channel, note id or value the plugin cannot be given; queues unsorted,
-    /// repeated by id, with an id the plugin does not export, an offset at or past `frames` or more points
-    /// than the capacity; a transport whose sample rate differs from the setup's or whose system time does not
-    /// increase; prefetch under an offline setup. [`ErrorKind::Refused`] when `process` answers anything but
-    /// `kResultOk`.
+    /// The reason starts "process a block".
+    ///
+    /// [`ErrorKind::InvalidInput`], with the plugin not called, if:
+    ///
+    /// - the block is longer than the largest block;
+    /// - the number of buffers is not the number of active audio buses, or a channel count differs
+    ///   from `getBusInfo`, or a buffer does not contain `frames` frames;
+    /// - the sample type is not the configured one;
+    /// - the input events are for another block length, over the activation's capacity, unsorted,
+    ///   or have a bus, channel, note id or value the plugin cannot be given;
+    /// - the parameter queues are unsorted, repeat an id, name an id the plugin does not export,
+    ///   have an offset at or past `frames`, or have more points than the capacity;
+    /// - the transport's sample rate differs from the setup's, or its system time does not
+    ///   increase;
+    /// - the block is prefetch under an offline setup.
+    ///
+    /// [`ErrorKind::Refused`] if `process` answers anything but `kResultOk`.
+    ///
+    /// See [`Processor`] for an example.
+    ///
+    /// The error is the report: no counter repeats it.
     pub fn process<F: Float>(&mut self, block: Process<'_, '_, '_, F>) -> Result<(), Error> {
         let audio = &mut *self.audio;
         let _call = AudioCall::begin(audio.activation, audio.here);
         run_process(audio.activation, &mut audio.guard, block, false)
     }
 
-    /// Flushes parameters without audio (`numChannels` 0 on every bus), whatever sample type the plugin is configured
-    /// for.
+    /// Applies parameter changes without processing audio, whatever sample type is configured.
+    ///
+    /// Every bus is sent with 0 channels.
     ///
     /// # Errors
     ///
     /// As [`process`](Self::process).
+    ///
+    /// See [`Processor`] for an example.
     pub fn flush(
         &mut self,
         in_changes: &[crate::param_changes::ParamQueue<'_>],
@@ -464,8 +660,8 @@ fn run_process<F: Float>(
     Ok(())
 }
 
-/// Refuses a block the activation cannot take, before anything is written for it. The buffers of each bus are
-/// checked as they are filled in.
+/// Refuses a block the activation cannot take, before anything is written for it. The buffers of
+/// each bus are checked as they are filled in.
 fn check_block<F: Float>(
     activation: &Activation,
     block: &Process<'_, '_, '_, F>,
@@ -581,8 +777,8 @@ fn fill_inactive_buses(layout: &Layout, tables: &mut Tables) {
     }
 }
 
-/// Points each active output bus at the app's buffers, which the caller keeps borrowed until `process` has
-/// returned.
+/// Points each active output bus at the app's buffers, which the caller keeps borrowed until
+/// `process` has returned.
 fn fill_outputs<F: Float>(
     layout: &Layout,
     tables: &mut Tables,
@@ -611,8 +807,8 @@ fn fill_outputs<F: Float>(
     Ok(())
 }
 
-/// Points each active input bus at the app's buffers, or at its output bus's for an in-place one, after
-/// [`fill_outputs`].
+/// Points each active input bus at the app's buffers, or at its output bus's for an in-place one,
+/// after [`fill_outputs`].
 fn fill_inputs<F: Float>(
     layout: &Layout,
     tables: &mut Tables,
@@ -658,8 +854,8 @@ fn fill_inputs<F: Float>(
     Ok(())
 }
 
-/// Writes the block's events and parameter changes into the plugin's input lists, and empties the app's
-/// output lists.
+/// Writes the block's events and parameter changes into the plugin's input lists, and empties the
+/// app's output lists.
 fn fill_lists<F: Float>(
     state: &mut ActivationState,
     block: &mut Process<'_, '_, '_, F>,
@@ -711,8 +907,8 @@ fn block_context<F: Float>(
     .ok_or_else(|| invalid("the transport has a position that is not finite"))
 }
 
-/// Calls `process` over the filled tables and lists. Every pointer the plugin is given is taken here, after
-/// the last write to what it points at.
+/// Calls `process` over the filled tables and lists. Every pointer the plugin is given is taken
+/// here, after the last write to what it points at.
 fn call_plugin(
     activation: &Activation,
     state: &mut ActivationState,
@@ -750,7 +946,8 @@ fn call_plugin(
     result
 }
 
-/// Gives the app what the plugin wrote beside the audio: the outputs' silence flags and the output lists.
+/// Gives the app what the plugin wrote beside the audio: the outputs' silence flags and the output
+/// lists.
 fn copy_results<F: Float>(
     layout: &Layout,
     state: &mut ActivationState,

@@ -1,8 +1,8 @@
 //! A [`SpeakerMask`] as a [`ChannelMap`] and back (`vstspeaker.h`).
 //!
-//! The bits of an arrangement, in ascending order, are its channels in order. Every named [`Speaker`] has a bit
-//! except [`Unknown`](Speaker::Unknown) and [`Unassigned`](Speaker::Unassigned). `Ls`/`Rs` are the back pair and
-//! `Sl`/`Sr` the side pair.
+//! The bits of an arrangement, in ascending order, are its channels in order. Every named
+//! [`Speaker`] has a bit except [`Unknown`](Speaker::Unknown) and
+//! [`Unassigned`](Speaker::Unassigned). `Ls`/`Rs` are the back pair and `Sl`/`Sr` the side pair.
 
 use tutti_buffers::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrdering, ChannelCount,
@@ -12,8 +12,8 @@ use tutti_vst3_sys::Steinberg::Vst::{self as vst, SpeakerArr};
 
 use crate::id::SpeakerMask;
 
-/// The bit of every speaker a mask and a [`Speaker`] both name, in ascending bit order. `kSpeakerM` is not here:
-/// it is mono, not a position in an arrangement of several speakers.
+/// The bit of every speaker a mask and a [`Speaker`] both name, in ascending bit order. `kSpeakerM`
+/// is not here: it is mono, not a position in an arrangement of several speakers.
 const SPEAKERS: [(u64, Speaker); 23] = [
     (vst::kSpeakerL, Speaker::FrontLeft),
     (vst::kSpeakerR, Speaker::FrontRight),
@@ -51,7 +51,7 @@ const AMBISONIC: [u64; 7] = [
     SpeakerArr::kAmbi7thOrderACN,
 ];
 
-/// Why no [`SpeakerMask`] is a [`ChannelMap`].
+/// Why a [`ChannelMap`] has no [`SpeakerMask`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TryFromChannelMapError {
@@ -61,7 +61,8 @@ pub enum TryFromChannelMapError {
     /// A speaker `vstspeaker.h` has no bit for.
     #[error("VST 3 has no speaker for {0:?}")]
     Speaker(Speaker),
-    /// The speakers are not in the order of their bits, which is the order of an arrangement's channels.
+    /// The speakers are not in the order of their bits, which is the order of an arrangement's
+    /// channels.
     #[error("the speakers are not in the order VST 3 gives them")]
     Order,
     /// An ambisonic format other than ACN ordering with SN3D scaling at the first to seventh order.
@@ -70,12 +71,13 @@ pub enum TryFromChannelMapError {
 }
 
 /// What the arrangement's channels are. No speaker is [`ChannelMap::EMPTY`], `kSpeakerM` alone is
-/// [`ChannelMap::MONO`], the `kAmbi*OrderACN` masks are ambiX, and an arrangement of speakers [`Speaker`] names is
-/// those speakers in bit order. Anything else (`Lcs`, `Rcs`, the bottom and proximity speakers, `kSpeakerM` beside
-/// other speakers, a lone ambisonic channel) is [`Discrete`](ChannelMap::Discrete) with the mask's channel count.
+/// [`ChannelMap::MONO`], the `kAmbi*OrderACN` masks are ambiX, and an arrangement of speakers
+/// [`Speaker`] names is those speakers in bit order. Anything else (`Lcs`, `Rcs`, the bottom and
+/// proximity speakers, `kSpeakerM` beside other speakers, a lone ambisonic channel) is
+/// [`Discrete`](ChannelMap::Discrete) with the mask's channel count.
 ///
-/// The centre speaker alone (`kSpeakerC`) reads as mono too, and mono converts back to `kSpeakerM`; every other
-/// mask that reads as speakers or ambisonic converts back to itself.
+/// The centre speaker alone (`kSpeakerC`) reads as mono too, and mono converts back to `kSpeakerM`;
+/// every other mask that reads as speakers or ambisonic converts back to itself.
 ///
 /// # Examples
 ///

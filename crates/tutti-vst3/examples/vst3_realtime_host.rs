@@ -1,21 +1,26 @@
-//! A real-time host in two threads:
+//! A real-time host with two threads:
 //! `cargo run --example vst3_realtime_host -- path/to/Plugin.vst3 [class name] [restart]`.
 //!
-//! The main thread owns the `Plugin<Active>` and polls what the plugin asks of its host; an audio thread owns
-//! the [`Processor`] and runs blocks paced like a device callback would. A parameter change travels from the
-//! main thread to the audio thread through a bounded queue that was allocated before the first block (the
-//! app's own change, and every edit the plugin's editor made), and the audio thread turns it into the block's
-//! input parameter changes in arrays that live on its stack, so no block allocates. Shutdown is the order the
-//! crate documents: the audio thread ends and gives the `Processor` back through `join`, then `deactivate`,
-//! then `close`. A restart request (`IO_CHANGED`, `LATENCY_CHANGED`, ...) or the optional `restart` argument,
-//! standing for a sample-rate change, takes the same road and starts again.
+//! The *main thread* owns the `Plugin<Active>` and reads what the plugin asks of its host. The
+//! *audio thread* owns the [`Processor`] and runs blocks, paced as a sound driver would call it.
+//! It never waits and never allocates.
 //!
-//! The plugin may have at most one active audio input bus and one active audio output bus, which keeps the
-//! buffers on the audio thread in fixed arrays. Opening a module runs its code: use only modules you trust.
+//! A parameter change (your own, or an edit made in the plugin's editor) travels to the audio
+//! thread through a bounded queue allocated before the first block. The audio thread turns it into
+//! the block's parameter changes in arrays on its stack.
 //!
-//! Errors go into `Box<dyn Error + Send + Sync>`. [`Error`] does; the errors that hand a plugin back
-//! (`setup_processing`, `activate`, `deactivate`, `close`) do not, because they hold the plugin, so each of those
-//! calls is followed by `.map_err(Error::from)?`, which drops the plugin and keeps the cause.
+//! To stop, the audio thread ends and gives the `Processor` back through `join`, then the main
+//! thread calls `deactivate` and `close`. A restart request from the plugin (such as
+//! `IO_CHANGED` or `LATENCY_CHANGED`), or the `restart` argument standing for a sample-rate
+//! change, takes the same path and starts again.
+//!
+//! The plugin may have at most one active audio input bus and one active audio output bus, so the
+//! buffers fit in fixed arrays. Opening a module runs its code, so use only modules you trust.
+//!
+//! Errors go into `Box<dyn Error + Send + Sync>`. [`Error`] can; the errors that give a plugin
+//! back (from `setup_processing`, `activate`, `deactivate`, `close`) cannot, because they contain
+//! the plugin. So each of those calls is followed by `.map_err(Error::from)?`, which drops the
+//! plugin and keeps the cause.
 
 use std::error::Error as StdError;
 use std::f32::consts::TAU;
@@ -41,7 +46,8 @@ const BLOCK: usize = 128;
 const RATE: f64 = 48_000.0;
 /// Parameters one block may change: the lists' size, and what the plugin's activation reserves.
 const CHANGES_PER_BLOCK: usize = 8;
-/// Changes the main thread may have queued for the audio thread; one more is refused, never waited on.
+/// Changes the main thread may have queued for the audio thread; one more is refused, never waited
+/// on.
 const QUEUE: usize = 64;
 /// The blocks the run lasts.
 const BLOCKS: u64 = 300;
@@ -119,7 +125,8 @@ fn start(plugin: Plugin<SetUp>) -> Result<Running, BoxError> {
     })
 }
 
-/// Ends the audio thread, takes the `Processor` back from it and deactivates; the plugin is set up again.
+/// Ends the audio thread, takes the `Processor` back from it and deactivates; the plugin is set up
+/// again.
 fn stop(running: Running) -> Result<(Plugin<SetUp>, f32), BoxError> {
     running.stop.store(true, Ordering::Release);
     let (processor, peak) = running

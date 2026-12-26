@@ -24,36 +24,11 @@ const ENTRY_LEN: usize = 4 + 8 + 8;
 /// `PresetFile::kMaxEntries`.
 const MAX_ENTRIES: usize = 128;
 
-/// A `.vstpreset` file, the format VST 3 hosts exchange presets in.
+/// A preset file (`.vstpreset`): a sound of one plugin that a user can save and share.
 ///
-/// [`read`](Self::read) reads one from any [`Read`] and [`write`](Self::write) writes it to any [`Write`]. Its
-/// parts go straight to and from [`PluginState`](crate::PluginState).
-///
-/// The preset belongs to one plugin: [`class_id`](Self::class_id) is the class of the **processor** (the
-/// [`ClassInfo::id`](crate::ClassInfo::id) the plugin was created from), never that of its controller.
-/// [`PluginState::load_preset`](crate::PluginState::load_preset) refuses another class's preset, as the SDK's
-/// `PresetFile::loadPreset` does. Neither [`read`](Self::read) nor
-/// [`PluginState::load_component`](crate::PluginState::load_component) compares it with a plugin.
-///
-/// # The file
-///
-/// A 48-byte header (`VST3`, the version, the class id as 32 hexadecimal characters, the offset of the chunk
-/// list), the chunks' data, and the chunk list (`List`, the number of entries, then each chunk's id, offset
-/// and size). Numbers are little-endian; offsets count from the start of the preset. The chunks are `Comp`,
-/// `Cont`, `Prog` and `Info`.
-///
-/// [`read`](Self::read) takes what the SDK's reader takes:
-///
-/// - any version number;
-/// - chunks in any order, with gaps between them or overlapping;
-/// - the first entry of an id: a later one is ignored;
-/// - ids it does not know: ignored;
-/// - the first 128 entries, whatever the list's count says;
-/// - a list cut short, as long as it holds one whole entry;
-/// - bytes after the list.
-///
-/// It refuses two things that the SDK's reader lets through: a class id that is not 32 hexadecimal characters,
-/// and a chunk it would return that does not lie inside the file.
+/// VST 3 hosts exchange presets in this format. [`read`](Self::read) reads one from any [`Read`]
+/// and [`write`](Self::write) writes it to any [`Write`]. To get one from a plugin, or give one to
+/// it, use [`PluginState`](crate::PluginState).
 ///
 /// # Examples
 ///
@@ -81,37 +56,76 @@ const MAX_ENTRIES: usize = 128;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Which plugin it is for
+///
+/// A preset belongs to one plugin. [`class_id`](Self::class_id) is the class of its **processor**
+/// (the [`ClassInfo::id`](crate::ClassInfo::id) the plugin was created from), never that of its
+/// controller.
+///
+/// [`PluginState::load_preset`](crate::PluginState::load_preset) refuses another class's preset, as
+/// the SDK's `PresetFile::loadPreset` does. Neither [`read`](Self::read) nor
+/// [`PluginState::load_component`](crate::PluginState::load_component) compares it with a plugin.
+///
+/// # The file
+///
+/// The format is that of `public.sdk/source/vst/vstpresetfile.{h,cpp}`:
+///
+/// - a 48-byte header: `VST3`, the version, the class id as 32 hexadecimal characters and the
+///   offset of the chunk list;
+/// - the data of the chunks: `Comp`, `Cont`, `Prog` and `Info`;
+/// - the chunk list: `List`, the number of entries, then each chunk's id, offset and size.
+///
+/// Numbers are little-endian, and offsets count from the start of the preset.
+///
+/// [`read`](Self::read) takes what the SDK's reader takes:
+///
+/// - any version number;
+/// - chunks in any order, with gaps between them or overlapping;
+/// - the first entry of an id: a later one is ignored;
+/// - ids it does not know: ignored;
+/// - the first 128 entries, whatever the list's count says;
+/// - a list cut short, as long as it has one whole entry;
+/// - bytes after the list.
+///
+/// It refuses two things that the SDK's reader lets through: a class id that is not 32 hexadecimal
+/// characters, and a chunk it would return that does not lie inside the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PresetFile {
     /// The class id of the plugin's processor.
     pub class_id: ClassId,
     /// The `Comp` chunk: the component's state
-    /// ([`save_component`](crate::PluginState::save_component)). A preset that holds only program data has
-    /// none.
+    /// ([`save_component`](crate::PluginState::save_component)). A preset that holds only program
+    /// data has none.
     pub component: Option<Vec<u8>>,
     /// The `Cont` chunk: the edit controller's own state
     /// ([`save_controller`](crate::PluginState::save_controller)).
     pub controller: Option<Vec<u8>>,
     /// The `Prog` chunk: the data of one program or unit.
     pub program_data: Option<PresetProgramData>,
-    /// The `Info` chunk: the preset's attributes as XML, byte for byte. It is neither parsed nor checked.
+    /// The `Info` chunk: the preset's attributes as XML, as the file has it. It is neither parsed
+    /// nor checked.
     pub meta_info: Option<Vec<u8>>,
 }
 
-/// The `Prog` chunk of a [`PresetFile`]: an id, then the data of that program list or unit.
+/// The data of one program or unit in a [`PresetFile`] (its `Prog` chunk).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetProgramData {
-    /// A program list id or a unit id: the file does not say which, the plugin does. Compare it with
-    /// [`ProgramListId::get`](crate::ProgramListId::get) or [`UnitId::get`](crate::UnitId::get).
+    /// A program list id or a unit id: the file does not say which, the plugin does. Compare it
+    /// with [`ProgramListId::get`](crate::ProgramListId::get) or
+    /// [`UnitId::get`](crate::UnitId::get).
     pub id: i32,
     /// What the plugin's `IProgramListData` or `IUnitData` wrote
-    /// ([`Plugin::program_data`](crate::Plugin::program_data), [`Plugin::unit_data`](crate::Plugin::unit_data)).
+    /// ([`Plugin::program_data`](crate::Plugin::program_data),
+    /// [`Plugin::unit_data`](crate::Plugin::unit_data)).
     pub data: Vec<u8>,
 }
 
 impl PresetFile {
-    /// A preset for the processor class `class_id`, with no chunk.
+    /// Creates a preset for the processor class `class_id`, with no chunk.
+    ///
+    /// See [`read_class_id`](Self::read_class_id) for an example.
     #[must_use]
     pub fn new(class_id: ClassId) -> Self {
         Self {
@@ -123,15 +137,15 @@ impl PresetFile {
         }
     }
 
-    /// Reads which plugin a preset is for from its header, the first 48 bytes of `reader`, and leaves the rest
-    /// unread. It is the way to sort many files by plugin.
+    /// Returns which plugin a preset is for, from its first 48 bytes, and leaves the rest unread.
     ///
-    /// The chunks are not looked at: a file this takes may still be one [`read`](Self::read) refuses.
+    /// Use it to sort many preset files by plugin. It does not look at the chunks, so a file it
+    /// takes may still be one [`read`](Self::read) refuses.
     ///
     /// # Errors
     ///
-    /// With "read a preset": [`ErrorKind::Malformed`] for fewer than 48 bytes, or bytes that do not start as a
-    /// preset does, and [`ErrorKind::Io`] for `reader`.
+    /// With "read a preset": [`ErrorKind::Malformed`] for fewer than 48 bytes, or bytes that do not
+    /// start as a preset does, and [`ErrorKind::Io`] for `reader`.
     ///
     /// # Examples
     ///
@@ -164,9 +178,30 @@ impl PresetFile {
     ///
     /// # Errors
     ///
-    /// With "read a preset": [`ErrorKind::Malformed`] for bytes that are not a preset (the reason says what is
-    /// wrong), [`ErrorKind::InvalidInput`] for more than [`MAX_BLOB_LEN`] bytes, [`ErrorKind::Io`] or
-    /// [`ErrorKind::Panicked`] for `reader`.
+    /// With "read a preset":
+    ///
+    /// - [`ErrorKind::Malformed`] for bytes that are not a preset (the reason says what is wrong);
+    /// - [`ErrorKind::InvalidInput`] for more than [`MAX_BLOB_LEN`] bytes;
+    /// - [`ErrorKind::Io`] or [`ErrorKind::Panicked`] for `reader`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ClassId, ErrorKind, PresetFile};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let class: ClassId = "000102030405060708090A0B0C0D0E0F".parse()?;
+    /// let mut preset = PresetFile::new(class);
+    /// preset.controller = Some(b"window".to_vec());
+    /// let mut file = Vec::new();
+    /// preset.write(&mut file)?;
+    /// assert_eq!(PresetFile::read(file.as_slice())?, preset);
+    ///
+    /// let answer = PresetFile::read(&b"RIFF"[..]);
+    /// assert_eq!(answer.unwrap_err().kind(), ErrorKind::Malformed);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn read(mut reader: impl Read) -> Result<Self, Error> {
         let reasons = (
             "the reader failed",
@@ -254,13 +289,32 @@ impl PresetFile {
         Ok((class_id, list_offset))
     }
 
-    /// Writes the preset to `out`: the header, the chunks that are `Some` in the order `Prog`, `Comp`, `Cont`,
-    /// `Info`, and the chunk list. An empty chunk is written as a chunk of no bytes.
+    /// Writes the preset to `out`.
+    ///
+    /// The chunks that are `Some` are written in the order `Prog`, `Comp`, `Cont`, `Info`, between
+    /// the header and the chunk list. An empty chunk is written as a chunk of no bytes.
     ///
     /// # Errors
     ///
-    /// With "write a preset": [`ErrorKind::InvalidInput`], with nothing written, for a preset with no chunk (no
-    /// reader takes it); [`ErrorKind::Io`] for `out`, which may then hold part of the preset.
+    /// With "write a preset": [`ErrorKind::InvalidInput`], with nothing written, for a preset with
+    /// no chunk (no reader takes it), and [`ErrorKind::Io`] for `out`, which may then have part of
+    /// the preset.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ClassId, ErrorKind, PresetFile};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let class: ClassId = "000102030405060708090A0B0C0D0E0F".parse()?;
+    /// let mut file = Vec::new();
+    /// // A preset with no chunk is not written.
+    /// let answer = PresetFile::new(class).write(&mut file);
+    /// assert_eq!(answer.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// assert!(file.is_empty());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn write(&self, mut out: impl Write) -> Result<(), Error> {
         let program_id = self.program_data.as_ref().map(|p| p.id.to_le_bytes());
         // Each chunk as its id and the two parts of its data; only `Prog` has a first part.

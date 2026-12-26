@@ -30,12 +30,14 @@ use crate::parking::{retire, standing};
 use crate::plugin::{InstanceId, Main, Parts};
 use crate::tresult::{Reading, only_ok, read, refusal};
 
-/// A rectangle in the view's own coordinates (`ViewRect`, `iplugview.h:104-113`): pixels, physical on
-/// Windows and Linux and logical on macOS (`iplugview.h:98-100`).
+/// The position and size of a plugin's editor (`ViewRect`, `iplugview.h:104-113`).
 ///
-/// The fields are public and the type is not `non_exhaustive`: it mirrors a 16-byte C struct that cannot grow.
-/// It holds no invariant: a rect the binding takes from the app or the plugin
-/// is checked where it crosses ([`is_valid`](Self::is_valid)).
+/// The numbers are in the view's own coordinates: physical pixels on Windows and Linux, logical
+/// points on macOS (`iplugview.h:98-100`).
+///
+/// The fields are public, as it mirrors a 16-byte C struct that cannot grow. It keeps no rule of
+/// its own: a rect the binding takes from the app or the plugin is checked where it crosses
+/// ([`is_valid`](Self::is_valid)).
 ///
 /// # Examples
 ///
@@ -45,6 +47,7 @@ use crate::tresult::{Reading, only_ok, read, refusal};
 /// let rect = ViewRect::new(10, 20, 410, 320);
 /// assert_eq!((rect.width(), rect.height()), (400, 300));
 /// assert_eq!(ViewRect::from_size(400, 300), Some(ViewRect::new(0, 0, 400, 300)));
+/// // The right edge is left of the left one.
 /// assert!(!ViewRect::new(5, 0, 1, 1).is_valid());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -61,7 +64,9 @@ pub struct ViewRect {
 }
 
 impl ViewRect {
-    /// A rect of the given edges.
+    /// Creates a rect from its edges.
+    ///
+    /// See [`ViewRect`] for an example.
     #[must_use]
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Self {
         Self {
@@ -72,7 +77,11 @@ impl ViewRect {
         }
     }
 
-    /// A rect at the origin of `width` by `height`; `None` when a side does not fit an `int32`.
+    /// Creates a rect at the origin, `width` by `height`.
+    ///
+    /// Returns `None` when a side does not fit an `int32`.
+    ///
+    /// See [`ViewRect`] for an example.
     #[must_use]
     pub fn from_size(width: u32, height: u32) -> Option<Self> {
         Some(Self::new(
@@ -83,19 +92,19 @@ impl ViewRect {
         ))
     }
 
-    /// The width, `right - left`; negative when `right` is below `left`.
+    /// Returns the width, `right - left`, which is negative when `right` is below `left`.
     #[must_use]
     pub fn width(&self) -> i64 {
         i64::from(self.right) - i64::from(self.left)
     }
 
-    /// The height, `bottom - top`; negative when `bottom` is below `top`.
+    /// Returns the height, `bottom - top`, which is negative when `bottom` is below `top`.
     #[must_use]
     pub fn height(&self) -> i64 {
         i64::from(self.bottom) - i64::from(self.top)
     }
 
-    /// Whether the rect has no negative size.
+    /// Returns whether neither side is negative.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.right >= self.left && self.bottom >= self.top
@@ -115,10 +124,10 @@ impl ViewRect {
     }
 }
 
-/// The kind of window an editor is attached to (`kPlatformType*`, `iplugview.h:62-79`).
+/// The kind of window a plugin's editor goes into (`kPlatformType*`, `iplugview.h:62-79`).
 ///
-/// Only the kinds the binding can attach are here: `"WaylandSurfaceID"` is missing work, `"HIView"` and
-/// `"UIView"` are never produced (see the module docs).
+/// An app rarely names one: [`PluginGui::set_parent`] takes it from the window's handle.
+/// `"WaylandSurfaceID"` is missing work, and `"HIView"` and `"UIView"` are never produced.
 ///
 /// # Examples
 ///
@@ -151,7 +160,9 @@ impl PlatformType {
         PlatformType::X11EmbedWindowId
     };
 
-    /// The header's string.
+    /// Returns the header's string.
+    ///
+    /// See [`PlatformType`] for an example.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -178,22 +189,18 @@ impl fmt::Display for PlatformType {
     }
 }
 
-/// The app's answer to a plugin's request to resize its view, called on the instance's main thread inside
-/// the plugin's call.
+/// What the app does when a plugin asks for its editor window to be bigger or smaller.
 ///
-/// Register it with [`Host::with_gui`](crate::Host::with_gui) before the plugin is made. Every call
-/// carries the [`InstanceId`] of the plugin that made it. A call made on another thread does not reach the
-/// trait , and a call made while the trait is running answers `kResultFalse` without
-/// calling it. The trait must not call the plugin that is calling it.
+/// Register it with [`Host::with_gui`](crate::Host::with_gui) before the plugin is made. A plugin
+/// made with a host that has none is answered `kResultFalse`.
 ///
 /// # Examples
 ///
-/// Grow the app's editor window to what the plugin asks for, and refuse a size the window cannot have:
+/// Grow the app's editor window to what the plugin asks for, and refuse a size the window cannot
+/// have:
 ///
 /// ```no_run
-/// use tutti_vst3::{HostGui, ViewRect};
-/// use tutti_vst3::Host;
-/// use tutti_vst3::InstanceId;
+/// use tutti_vst3::{Host, HostGui, InstanceId, ViewRect};
 ///
 /// struct EditorWindow {
 ///     width: i64,
@@ -203,9 +210,9 @@ impl fmt::Display for PlatformType {
 /// impl HostGui for EditorWindow {
 ///     fn resize_view(&mut self, _plugin: InstanceId, size: ViewRect) -> bool {
 ///         if size.width() > 4096 || size.height() > 4096 {
-///             return false; // the plugin is answered `kResultFalse` and keeps its size
+///             return false; // the plugin keeps its size
 ///         }
-///         // Resize the app's window here; the binding then calls `onSize` if the view is not at the size.
+///         // Resize the app's window here.
 ///         self.width = size.width();
 ///         self.height = size.height();
 ///         true
@@ -217,10 +224,42 @@ impl fmt::Display for PlatformType {
 /// # let _ = host;
 /// # Ok(()) }
 /// ```
+///
+/// # When it is called
+///
+/// It runs on the instance's main thread, inside the plugin's call, and every call carries the
+/// [`InstanceId`] of the plugin that made it. It must not call the plugin that is calling it.
+///
+/// A request made on another thread does not reach the trait. A request made while the trait is
+/// running is answered `kResultFalse` without calling it.
+///
+/// # How a resize goes
+///
+/// The plugin calls `IPlugFrame::resizeView`. The binding compares the size with `getSize`: the
+/// same size answers `kResultTrue` without asking you. Otherwise it calls the trait, and then calls
+/// `onSize` itself if the view is still not at the size, in the same call stack, as the header
+/// orders it (`iplugview.h:113-120`).
+///
+/// As in the SDK's host (`editorhost.cpp:408-415`), only your own resize is guarded. A `resizeView`
+/// from inside `onSize` or `attached` is answered like any other. One that arrives while
+/// [`resize_view`](Self::resize_view) runs answers `kResultFalse` and is counted in
+/// [`Counts::busy_calls`](crate::Counts::busy_calls).
+///
+/// A `resizeView` that names no view, another view or no rect answers `kInvalidArgument`.
+///
+/// One from another thread is refused (`kResultFalse`) and counted in
+/// [`Counts::wrong_thread_calls`](crate::Counts::wrong_thread_calls). The size it asked for is kept
+/// as [`Notices::view_resize`](crate::Notices::view_resize), the latest one: apply it with
+/// [`PluginGui::set_size`] on the main thread. [`PluginGui::size`] is not the request: until
+/// `onSize` it still answers the old size.
 pub trait HostGui {
-    /// The plugin asks the host to resize the view's window to `size` (`IPlugFrame::resizeView`). True when
-    /// the host resized its window: the binding then calls `onSize` if the view is not at the size yet. False
-    /// when the host refuses; the plugin is answered `kResultFalse` and keeps its size.
+    /// Resizes the plugin's window to `size`, and returns whether it did
+    /// (`IPlugFrame::resizeView`).
+    ///
+    /// On `true`, the binding then calls `onSize` if the view is not at the size yet. On `false`,
+    /// the plugin is answered `kResultFalse` and keeps its size.
+    ///
+    /// See [`HostGui`] for an example.
     fn resize_view(&mut self, plugin: InstanceId, size: ViewRect) -> bool;
 }
 
@@ -238,7 +277,8 @@ struct ViewState {
     /// Which view this is: the run loop's registrations name it.
     serial: u64,
     attached: bool,
-    /// The window the plugin was attached to: the plugin holds its handle, so it outlives `removed`.
+    /// The window the plugin was attached to: the plugin holds its handle, so it outlives
+    /// `removed`.
     window: Option<Box<dyn HasWindowHandle>>,
 }
 
@@ -258,8 +298,8 @@ impl GuiSlot {
         }
     }
 
-    /// Ends the view, if there is one: `setFrame(nullptr)`, `removed`, the waiting menu dismissed, the frame made
-    /// inert and retired, the view released, the window dropped. Main thread.
+    /// Ends the view, if there is one: `setFrame(nullptr)`, `removed`, the waiting menu dismissed,
+    /// the frame made inert and retired, the view released, the window dropped. Main thread.
     pub(crate) fn end(
         &mut self,
         host_state: &Arc<HostState>,
@@ -301,10 +341,133 @@ impl GuiSlot {
     }
 }
 
-/// The editor of a plugin (`IPlugView`), taken with [`Plugin::gui`](crate::Plugin::gui). The
-/// module docs are the guide.
+/// The plugin's own window, with its knobs and meters: its *editor*.
 ///
-/// It is `!Send` and `!Sync`: it borrows the plugin, which stays on the thread that made it.
+/// The plugin draws it inside a window of your app. Ask for it with
+/// [`Plugin::gui`](crate::Plugin::gui), which returns `None` for a plugin with no edit controller.
+/// An editor does not depend on activation: it can be open whether the plugin processes audio or
+/// not.
+///
+/// # Examples
+///
+/// Open the editor, put it in a window, size it and close it:
+///
+/// ```no_run
+/// use tutti_vst3::{Inactive, PlatformType, Plugin, ViewRect};
+/// use tutti_vst3::raw_window_handle::HasWindowHandle;
+///
+/// fn open(
+///     plugin: &mut Plugin<Inactive>,
+///     window: impl HasWindowHandle + 'static,
+/// ) -> Result<(), tutti_vst3::Error> {
+///     let Some(mut gui) = plugin.gui() else { return Ok(()) };
+///     gui.create_editor()?;
+///     if !gui.is_platform_supported(PlatformType::NATIVE) {
+///         return Ok(());
+///     }
+///     gui.set_parent(window)?;
+///     let _size = gui.size()?; // make your window this big
+///     if gui.can_resize() {
+///         let wanted = gui.adjust_size(ViewRect::new(0, 0, 800, 600))?;
+///         gui.set_size(wanted)?;
+///     }
+///     gui.destroy();
+///     Ok(())
+/// }
+/// ```
+///
+/// Without a window, the editor still exists and can be asked about:
+///
+/// ```
+/// use tutti_vst3::PlatformType;
+/// use tutti_vst3::tutti_param::ParamId;
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_vst3::{Host, Module};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// # // The test plugin offers its optional interfaces only when a test asks for them.
+/// # // SAFETY: the library is the test plugin of this workspace.
+/// # let library = unsafe { libloading::Library::new(&path)? };
+/// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+/// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_view_exts")? };
+/// # set(tutti_vst3_test_plugin::view_ext::VIEW | tutti_vst3_test_plugin::view_ext::SCALE | tutti_vst3_test_plugin::view_ext::FINDER | tutti_vst3_test_plugin::view_ext::RESIZABLE | tutti_vst3_test_plugin::view_ext::CONSTRAINT);
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, path)?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.next().ok_or("no class")??;
+/// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+/// // `plugin` came from `Factory::create_plugin`.
+/// let mut gui = plugin.gui().ok_or("no edit controller")?;
+/// gui.create_editor()?;
+/// assert!(gui.has_view() && !gui.is_attached());
+/// assert!(gui.is_platform_supported(PlatformType::NATIVE));
+/// assert_eq!(gui.param_at(10, 10)?, ParamId::new(7)); // what is under the pointer?
+/// gui.destroy();
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Using it
+///
+/// 1. [`create_editor`](Self::create_editor) asks the controller for its editor. The plugin may ask
+///    to resize from then on, through your [`HostGui`].
+/// 2. [`set_scale`](Self::set_scale) tells it the display's scale, before or after the next step.
+/// 3. [`set_parent`](Self::set_parent) puts it into a window of your app.
+/// 4. [`size`](Self::size), [`adjust_size`](Self::adjust_size) and [`set_size`](Self::set_size)
+///    agree on a size. [`focus`](Self::focus), [`wheel`](Self::wheel) and
+///    [`key_down`](Self::key_down) pass the user's input on.
+/// 5. [`destroy`](Self::destroy) ends it. Dropping the plugin does too, before the controller is
+///    released ("life time … never exceed the life time of this controller",
+///    `ivsteditcontroller.h:534-538`).
+///
+/// # Platform-specific behavior
+///
+/// On Linux, a plugin's editor needs the host to run its timers. Offer
+/// [`HostExtensions::RUN_LOOP`](crate::HostExtensions::RUN_LOOP) and drive
+/// [`Plugin::run_loop`](crate::Plugin). Without it, the editors of most frameworks (VSTGUI, JUCE)
+/// stay still.
+///
+/// "On Linux the host has to provide" `IRunLoop` (`iplugview.h:260-266`): the frame answers it, and
+/// so does the host context a plugin gets at `initialize`. Both need the flag; without it every
+/// registration answers `kNotImplemented`.
+///
+/// The run loop of the factory's context (`IPlugFactory3::setHostContext`, `iplugview.h:270-272`)
+/// is missing work, so a plugin that wants timers before it has an instance finds none.
+///
+/// # Wayland
+///
+/// `kPlatformTypeWaylandSurfaceID` (`iplugview.h:86`) and `IWaylandHost`/`IWaylandFrame` (3.8.0,
+/// `iwaylandframe.h`) are **missing work**, not "not applicable". Until a piece implements both:
+///
+/// - a Wayland window is refused ([`ErrorKind::Unsupported`]);
+/// - the host context answers `kResultFalse` to `createInstance` of `IWaylandHost`;
+/// - the frame does not answer `IWaylandFrame`.
+///
+/// X11 embedding covers Linux editors. `"HIView"` (the legacy Carbon view) and `"UIView"` (iOS) are
+/// never produced.
+///
+/// # Errors
+///
+/// Every error names its call at the start of its reason, such as "send the view a key: ...".
+///
+/// - [`ErrorKind::InvalidInput`]: the binding refused your call without calling the plugin (no
+///   view, a view not yet in a window, a bad rect, a key a `char16` cannot hold).
+/// - [`ErrorKind::Unsupported`]: a Wayland window, a kind of window the plugin does not take, or a
+///   plugin that answers `kNotImplemented` or `kNoInterface`.
+/// - [`ErrorKind::Refused`]: the plugin declined (`kResultFalse`, `kInvalidArgument`,
+///   `kInternalError`). `kNotInitialized` is [`ErrorKind::WrongState`] and `kOutOfMemory` is
+///   [`ErrorKind::OutOfMemory`].
+/// - [`ErrorKind::Malformed`]: a `tresult` outside the header's set, a rect of negative size or a
+///   parameter id above `0x7FFFFFFF`.
+///
+/// The plugin's raw answer is [`Error::tresult`](crate::Error::tresult).
+///
+/// # Specification
+///
+/// `IPlugView` (`iplugview.h`, `iplugviewcontentscalesupport.h`, `ivstplugview.h`). Every call is
+/// `[UI-thread]`; the headers annotate only `setContentScaleFactor`, and the binding reads the rest
+/// the same way. The view is `!Send` and `!Sync`: it borrows the plugin, which stays on the thread
+/// that made it. Every state of the plugin offers it.
 pub struct PluginGui<'a, C> {
     parts: Parts<'a>,
     controller: &'a ComPtr<IEditController>,
@@ -350,8 +513,14 @@ fn checked(operation: Call, raw: &RawRect, reason: &'static str) -> Result<ViewR
 impl TryFrom<RawWindowHandle> for PlatformType {
     type Error = Error;
 
-    /// [`ErrorKind::Unsupported`] for a Wayland handle; [`ErrorKind::InvalidInput`] for an Xlib window of 0 and
-    /// a handle of a kind no platform type carries.
+    /// Returns the kind of window a handle is, whether or not this OS embeds it.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] for a Wayland handle; [`ErrorKind::InvalidInput`] for an Xlib
+    /// window of 0, or a handle of a kind no platform type has.
+    ///
+    /// See [`PlatformType`] for an example.
     fn try_from(raw: RawWindowHandle) -> Result<Self, Error> {
         platform_of(Call::ViewAttach, raw).map(|(platform, _)| platform)
     }
@@ -429,8 +598,8 @@ impl<'a, C: Main> PluginGui<'a, C> {
             .ok_or_else(|| invalid(operation, "no view was created"))
     }
 
-    /// The view, once it is attached: the SDK's host sends size, focus, wheel and key calls only to an
-    /// attached view, and a view may use the window it has not been given.
+    /// The view, once it is attached: the SDK's host sends size, focus, wheel and key calls only to
+    /// an attached view, and a view may use the window it has not been given.
     fn attached_view(&self, operation: Call) -> Result<&ComPtr<IPlugView>, Error> {
         match &self.slot.view {
             Some(state) if state.attached => Ok(&state.view),
@@ -439,31 +608,53 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Whether a view exists: [`create_editor`](Self::create_editor) made one and [`destroy`](Self::destroy) has not
-    /// ended it.
+    /// Returns whether a view exists: [`create_editor`](Self::create_editor) made one and
+    /// [`destroy`](Self::destroy) has not ended it.
     #[must_use]
     pub fn has_view(&self) -> bool {
         self.slot.view.is_some()
     }
 
-    /// Whether the view has its parent window ([`set_parent`](Self::set_parent) succeeded).
+    /// Returns whether the view is in a window: [`set_parent`](Self::set_parent) succeeded.
     #[must_use]
     pub fn is_attached(&self) -> bool {
         self.slot.view.as_ref().is_some_and(|v| v.attached)
     }
 
-    /// Asks the controller for its editor view (`createView("editor")`, the one view type the header defines)
-    /// and gives it its frame (`setFrame`).
+    /// Creates the plugin's editor (`createView("editor")`) and gives it its frame (`setFrame`).
     ///
-    /// The view "life time … never exceeds the life time of this controller": the binding ends it before
-    /// the plugin is dropped.
+    /// "editor" is the one view type the header defines. The view's "life time … never exceeds the
+    /// life time of this controller": the binding ends it before the plugin is dropped.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when a view exists already; [`ErrorKind::Unsupported`] for a plugin with no
-    /// editor (`createView` answered null); the plugin's refusal of `setFrame`
-    /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set), in which case the
-    /// view is released.
+    /// - [`ErrorKind::InvalidInput`]: a view exists already.
+    /// - [`ErrorKind::Unsupported`]: the plugin has no editor (`createView` answered null).
+    /// - The plugin's refusal of `setFrame` ([`ErrorKind::Refused`], or [`ErrorKind::Malformed`]
+    ///   for a `tresult` outside the set). The view is then released.
+    ///
+    /// # Examples
+    ///
+    /// A plugin with no editor of its own:
+    ///
+    /// ```
+    /// use tutti_vst3::ErrorKind;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.next().ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mut gui = plugin.gui().ok_or("no edit controller")?;
+    /// // The test plugin has no editor unless a test asks for one.
+    /// let answer = gui.create_editor();
+    /// assert_eq!(answer.unwrap_err().kind(), ErrorKind::Unsupported);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn create_editor(&mut self) -> Result<(), Error> {
         let op = Call::ViewCreate;
         if self.slot.view.is_some() {
@@ -524,16 +715,22 @@ impl<'a, C: Main> PluginGui<'a, C> {
         Ok(())
     }
 
-    /// Ends the view: `setFrame(nullptr)`, `removed`, and the window the plugin was given is dropped. A context
-    /// menu that waits for a choice ([`Popup::Later`](crate::Popup::Later)) is dismissed. Nothing happens when
-    /// there is no view. The next [`create_editor`](Self::create_editor) makes another.
+    /// Closes the editor: `setFrame(nullptr)`, `removed`, and the window the plugin was given is
+    /// dropped.
+    ///
+    /// A context menu that waits for a choice ([`Popup::Later`](crate::Popup::Later)) is dismissed.
+    /// Nothing happens when there is no view. The next [`create_editor`](Self::create_editor) makes
+    /// another.
     pub fn destroy(&mut self) {
         self.slot
             .end(self.parts.host_state, self.parts.edits, self.parts.main);
     }
 
-    /// Whether the view can be attached to a window of `platform` (`isPlatformTypeSupported`); false when
-    /// there is no view.
+    /// Returns whether the editor can go into a window of `platform` (`isPlatformTypeSupported`).
+    ///
+    /// It returns `false` when there is no view.
+    ///
+    /// See [`PluginGui`] for an example.
     #[must_use]
     pub fn is_platform_supported(&self, platform: PlatformType) -> bool {
         let Ok(view) = self.view(Call::ViewAttach) else {
@@ -544,21 +741,51 @@ impl<'a, C: Main> PluginGui<'a, C> {
         read(r) == Reading::Ok
     }
 
-    /// Attaches the view to `window` (`attached`): the platform type and the parent come from the window's
-    /// handle (see the module docs). `attached` may call `resizeView`; it is answered inside this
-    /// call.
+    /// Puts the editor into `window` (`attached`).
     ///
-    /// The plugin keeps the handle until the view ends, longer than this borrow, so the binding keeps the
-    /// window object and drops it after `removed`. A window the plugin refuses is dropped at once.
+    /// The kind of window and the parent come from the window's handle. `attached` may ask to
+    /// resize; your [`HostGui`] is called inside this call.
+    ///
+    /// The plugin keeps the handle until the view ends, longer than this borrow, so the binding
+    /// keeps the window object and drops it after `removed`. A window the plugin refuses is dropped
+    /// at once. Making a handle from a raw pointer is `unsafe`, and belongs to your window type,
+    /// which knows the window is alive.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), when the view is attached already, when
-    /// the window gives no handle or its handle is not of the kind this OS embeds;
-    /// [`ErrorKind::Unsupported`] for a Wayland window, and when the plugin does not support the platform
-    /// type of the window (`isPlatformTypeSupported` is asked first, as the SDK's host does,
-    /// `editorhost.cpp:353-358`); the plugin's refusal of `attached`, of the kind its `tresult` names
-    /// ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set, and so on).
+    /// - [`ErrorKind::InvalidInput`]: no editor ([`create_editor`](Self::create_editor)), a view
+    ///   already in a window, a window that gives no handle, or a handle of a kind this OS does not
+    ///   embed.
+    /// - [`ErrorKind::Unsupported`]: a Wayland window, or a kind the plugin does not take
+    ///   (`isPlatformTypeSupported` is asked first, as the SDK's host does,
+    ///   `editorhost.cpp:353-358`).
+    /// - The plugin's refusal of `attached`, of the kind its `tresult` names
+    ///   ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult` outside the set, and so
+    ///   on).
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// | OS | handle | platform type | parent |
+    /// |---|---|---|---|
+    /// | Windows | `Win32` | `"HWND"` | the `HWND` |
+    /// | macOS | `AppKit` | `"NSView"` | the `NSView*` |
+    /// | other | `Xlib` or `Xcb` | `"X11EmbedWindowID"` | the window id, as a pointer |
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::raw_window_handle::HasWindowHandle;
+    /// use tutti_vst3::{Inactive, Plugin};
+    ///
+    /// fn show(
+    ///     plugin: &mut Plugin<Inactive>,
+    ///     window: impl HasWindowHandle + 'static,
+    /// ) -> Result<(), tutti_vst3::Error> {
+    ///     let Some(mut gui) = plugin.gui() else { return Ok(()) };
+    ///     gui.create_editor()?;
+    ///     gui.set_parent(window)
+    /// }
+    /// ```
     pub fn set_parent(&mut self, window: impl HasWindowHandle + 'static) -> Result<(), Error> {
         let op = Call::ViewAttach;
         let view = self.view(op)?.clone();
@@ -595,13 +822,42 @@ impl<'a, C: Main> PluginGui<'a, C> {
         Ok(())
     }
 
-    /// The view's size (`getSize`). Before `onSize` it is the old size (`iplugview.h:115-116`).
+    /// Returns the editor's size (`getSize`), to size your window by.
+    ///
+    /// Before `onSize` it is the old size (`iplugview.h:115-116`), so it is not what the plugin
+    /// asked to become.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); the plugin's refusal
-    /// ([`ErrorKind::Refused`]); [`ErrorKind::Malformed`] for a rect of negative size or a `tresult` outside
-    /// the set.
+    /// - [`ErrorKind::InvalidInput`]: no editor.
+    /// - [`ErrorKind::Refused`]: the plugin refused.
+    /// - [`ErrorKind::Malformed`]: a rect of negative size, or a `tresult` outside the set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_view_exts")? };
+    /// # set(tutti_vst3_test_plugin::view_ext::VIEW | tutti_vst3_test_plugin::view_ext::SCALE | tutti_vst3_test_plugin::view_ext::FINDER | tutti_vst3_test_plugin::view_ext::RESIZABLE | tutti_vst3_test_plugin::view_ext::CONSTRAINT);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.next().ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mut gui = plugin.gui().ok_or("no edit controller")?;
+    /// gui.create_editor()?;
+    /// let size = gui.size()?;
+    /// assert!(size.is_valid());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn size(&self) -> Result<ViewRect, Error> {
         let op = Call::ViewSize;
         let view = self.view(op)?;
@@ -615,13 +871,16 @@ impl<'a, C: Main> PluginGui<'a, C> {
         checked(op, &rect, "the plugin's size has a negative side")
     }
 
-    /// Tells the view its new size (`onSize`): the app has resized the window.
+    /// Tells the editor its new size (`onSize`), after your app resized the window.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), before the view is attached, or for a rect
-    /// of negative size; the plugin's refusal ([`ErrorKind::Refused`], [`ErrorKind::Malformed`] for a `tresult`
-    /// outside the set).
+    /// - [`ErrorKind::InvalidInput`]: no editor, a view not in a window, or a rect of negative
+    ///   size.
+    /// - [`ErrorKind::Refused`]: the plugin refused; [`ErrorKind::Malformed`] for a `tresult`
+    ///   outside the set.
+    ///
+    /// See [`PluginGui`] for an example.
     pub fn set_size(&mut self, size: ViewRect) -> Result<(), Error> {
         let op = Call::ViewSetSize;
         let view = self.attached_view(op)?;
@@ -638,7 +897,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         Ok(())
     }
 
-    /// Whether the user may resize the window (`canResize`); false when there is no view.
+    /// Returns whether the user may resize the editor (`canResize`), `false` when there is no view.
     #[must_use]
     pub fn can_resize(&self) -> bool {
         let Ok(view) = self.view(Call::ViewSize) else {
@@ -648,15 +907,46 @@ impl<'a, C: Main> PluginGui<'a, C> {
         read(unsafe { view.canResize() }) == Reading::Ok
     }
 
-    /// The rect the plugin would have for `size` (`checkSizeConstraint`), asked while the user resizes the
-    /// window. The view's size is not changed. A plugin that answers `kResultFalse` or `kNotImplemented` has
-    /// no constraint: `size` comes back unchanged.
+    /// Returns the size the plugin would take for a wanted `size` (`checkSizeConstraint`).
+    ///
+    /// Ask it while the user drags the window's edge; the editor's size does not change. A plugin
+    /// that answers `kResultFalse` or `kNotImplemented` has no limits, and `size` comes back
+    /// unchanged.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor) or for a rect of negative size;
-    /// [`ErrorKind::Refused`] for `kInvalidArgument` or `kInternalError`; [`ErrorKind::Malformed`] for a rect
-    /// of negative size or a `tresult` outside the set.
+    /// - [`ErrorKind::InvalidInput`]: no editor, or a rect of negative size.
+    /// - [`ErrorKind::Refused`]: `kInvalidArgument` or `kInternalError`.
+    /// - [`ErrorKind::Malformed`]: the plugin's rect has a negative side, or a `tresult` outside
+    ///   the set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::ViewRect;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_view_exts")? };
+    /// # set(tutti_vst3_test_plugin::view_ext::VIEW | tutti_vst3_test_plugin::view_ext::SCALE | tutti_vst3_test_plugin::view_ext::FINDER | tutti_vst3_test_plugin::view_ext::RESIZABLE | tutti_vst3_test_plugin::view_ext::CONSTRAINT);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.next().ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mut gui = plugin.gui().ok_or("no edit controller")?;
+    /// gui.create_editor()?;
+    /// // This editor is at least 200 by 100.
+    /// let tiny = ViewRect::new(0, 0, 10, 10);
+    /// assert_eq!(gui.adjust_size(tiny)?, ViewRect::new(0, 0, 200, 100));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn adjust_size(&self, size: ViewRect) -> Result<ViewRect, Error> {
         let op = Call::ViewAdjustSize;
         let view = self.view(op)?;
@@ -677,8 +967,17 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Tells the view it has the keyboard focus, or has lost it (`onFocus`). Nothing is sent to a view that is
-    /// not attached.
+    /// Tells the editor it has the keyboard focus, or has lost it (`onFocus`).
+    ///
+    /// Nothing is sent to a view that is not in a window.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn f(mut gui: tutti_vst3::PluginGui<'_, tutti_vst3::Inactive>) {
+    /// gui.focus(true); // the user clicked into the editor's window
+    /// # }
+    /// ```
     pub fn focus(&mut self, state: bool) {
         if let Ok(view) = self.attached_view(Call::ViewSize) {
             // SAFETY: `[UI-thread]`.
@@ -686,14 +985,26 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Sends the mouse wheel (`onWheel`): true when the plugin handled it (`kResultTrue`), false when it
-    /// answered `kResultFalse` or `kNotImplemented`.
+    /// Sends a turn of the mouse wheel (`onWheel`), and returns whether the plugin used it.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before the view is attached or for a `distance` that is not finite (the
-    /// plugin is not called); for any other answer but `kResultOk`, `kResultFalse` and `kNotImplemented` the
-    /// kind the plugin's `tresult` names. Every error is "send the view the mouse wheel".
+    /// - [`ErrorKind::InvalidInput`]: the view is not in a window, or `distance` is not finite (the
+    ///   plugin is not called).
+    /// - The kind the plugin's `tresult` names, for any answer but `kResultOk`, `kResultFalse` and
+    ///   `kNotImplemented`.
+    ///
+    /// Every error is "send the view the mouse wheel".
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn f(mut gui: tutti_vst3::PluginGui<'_, tutti_vst3::Inactive>) -> Result<(), tutti_vst3::Error> {
+    /// if !gui.wheel(1.0)? {
+    ///     // The plugin did not use it: scroll your own window instead.
+    /// }
+    /// # Ok(()) }
+    /// ```
     pub fn wheel(&mut self, distance: f32) -> Result<bool, Error> {
         let op = Call::ViewWheel;
         let view = self.attached_view(op)?;
@@ -728,42 +1039,97 @@ impl<'a, C: Main> PluginGui<'a, C> {
         }
     }
 
-    /// Sends a key press (`onKeyDown`): true when the plugin handled it (`kResultTrue`). The event's own state
-    /// is not read: this call is the press. A character key is one UTF-16 unit and a code of the SDK's
-    /// `VirtualKeyCodes`, a named key has no unit; the modifier bits follow the OS (`kCommandKey` is the
-    /// control key on Windows and Linux and the command key on macOS).
+    /// Sends a key press to the editor (`onKeyDown`), and returns whether the plugin used it.
+    ///
+    /// The event's own up or down state is not read: this call is the press. A character key is one
+    /// UTF-16 unit and a code of the SDK's `VirtualKeyCodes`; a named key has no unit.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor), before the view is attached, or for a
-    /// character outside the Basic Multilingual Plane or several characters (a `char16` is one unit), all
-    /// with "send the view a key"; for an answer other than `kResultOk`, `kResultFalse` and `kNotImplemented`
-    /// (which are `Ok(true)` and `Ok(false)`), the kind the plugin's `tresult` names
-    /// ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`, [`ErrorKind::Malformed`] for a
-    /// `tresult` outside the set).
+    /// With "send the view a key":
+    ///
+    /// - [`ErrorKind::InvalidInput`]: no editor, a view not in a window, or a character outside the
+    ///   Basic Multilingual Plane, or several characters (a `char16` is one unit).
+    /// - The kind the plugin's `tresult` names, for any answer but `kResultOk`, `kResultFalse` and
+    ///   `kNotImplemented` ([`ErrorKind::Refused`] for `kInvalidArgument` and `kInternalError`,
+    ///   [`ErrorKind::Malformed`] for a `tresult` outside the set).
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// The modifier bits follow the OS: `kCommandKey` is the control key on Windows and Linux, and
+    /// the command key on macOS.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::keyboard_types::{Key, KeyboardEvent};
+    ///
+    /// # fn f(mut gui: tutti_vst3::PluginGui<'_, tutti_vst3::Inactive>) -> Result<(), tutti_vst3::Error> {
+    /// let a = KeyboardEvent { key: Key::Character("a".into()), ..Default::default() };
+    /// if !gui.key_down(&a)? {
+    ///     // Not used by the plugin: treat it as your app's shortcut.
+    /// }
+    /// gui.key_up(&a)?;
+    /// # Ok(()) }
+    /// ```
     pub fn key_down(&mut self, event: &KeyboardEvent) -> Result<bool, Error> {
         self.key(event, true)
     }
 
-    /// Sends a key release (`onKeyUp`). As [`key_down`](Self::key_down).
+    /// Sends a key release to the editor (`onKeyUp`).
     ///
     /// # Errors
     ///
     /// As [`key_down`](Self::key_down).
+    ///
+    /// See [`key_down`](Self::key_down) for an example.
     pub fn key_up(&mut self, event: &KeyboardEvent) -> Result<bool, Error> {
         self.key(event, false)
     }
 
-    /// Tells the view the display's scale (`IPlugViewContentScaleSupport::setContentScaleFactor`), `2.0`
-    /// being 200%, "directly before or after the plug-in view is attached and when the scale factor changes"
-    /// (`iplugviewcontentscalesupport.h:39-41`). The plugin then scales and may call `resizeView`.
+    /// Tells the editor the display's scale, `2.0` being 200% (`setContentScaleFactor`).
+    ///
+    /// Call it "directly before or after the plug-in view is attached and when the scale factor
+    /// changes" (`iplugviewcontentscalesupport.h:39-41`). The plugin then scales and may ask to
+    /// resize.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] when no view exists or `scale` is not a positive finite number (the plugin
-    /// is not called); [`ErrorKind::Unsupported`] when the plugin has no `IPlugViewContentScaleSupport`; the
-    /// kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) for any answer but
-    /// `kResultOk`. Every error is "set the view's scale".
+    /// - [`ErrorKind::InvalidInput`]: no view, or `scale` is not a positive finite number (the
+    ///   plugin is not called).
+    /// - [`ErrorKind::Unsupported`]: the plugin has no `IPlugViewContentScaleSupport`.
+    /// - The kind the plugin's `tresult` names, for any answer but `kResultOk`
+    ///   ([`ErrorKind::Refused`] for `kResultFalse`).
+    ///
+    /// Every error is "set the view's scale".
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::ErrorKind;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_view_exts")? };
+    /// # set(tutti_vst3_test_plugin::view_ext::VIEW | tutti_vst3_test_plugin::view_ext::SCALE | tutti_vst3_test_plugin::view_ext::FINDER | tutti_vst3_test_plugin::view_ext::RESIZABLE | tutti_vst3_test_plugin::view_ext::CONSTRAINT);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.next().ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let mut gui = plugin.gui().ok_or("no edit controller")?;
+    /// gui.create_editor()?;
+    /// gui.set_scale(2.0)?; // a high-density display
+    /// let answer = gui.set_scale(0.0);
+    /// assert_eq!(answer.unwrap_err().kind(), ErrorKind::InvalidInput);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn set_scale(&mut self, scale: f32) -> Result<(), Error> {
         let op = Call::ViewScale;
         let view = self.view(op)?;
@@ -782,14 +1148,18 @@ impl<'a, C: Main> PluginGui<'a, C> {
         only_ok(op, r, "the plugin refused the scale")
     }
 
-    /// The parameter under a point of the view (`IParameterFinder::findParameter`), in the view's
-    /// coordinates.
+    /// Returns the parameter under a point of the editor (`IParameterFinder::findParameter`).
+    ///
+    /// The point is in the view's coordinates. Use it to show a menu for the knob the user clicked.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin answers `kResultFalse` for the point (the plugin gives no parameter there), [`ErrorKind::Unsupported`] when the plugin has
-    /// no finder; [`ErrorKind::InvalidInput`] before [`create_editor`](Self::create_editor); [`ErrorKind::Malformed`] for an id above
-    /// `0x7FFFFFFF` or a `tresult` outside the set.
+    /// - [`ErrorKind::Refused`]: there is no parameter at the point (`kResultFalse`).
+    /// - [`ErrorKind::Unsupported`]: the plugin has no finder.
+    /// - [`ErrorKind::InvalidInput`]: no editor.
+    /// - [`ErrorKind::Malformed`]: an id above `0x7FFFFFFF`, or a `tresult` outside the set.
+    ///
+    /// See [`PluginGui`] for an example.
     pub fn param_at(&self, x: i32, y: i32) -> Result<ParamId, Error> {
         let op = Call::ViewFindParameter;
         let view = self.view(op)?;

@@ -12,14 +12,16 @@ use crate::param_changes::{ChangeCapacity, ParamPoint, ParamQueue};
 
 pub use tutti_units::Tail;
 
-/// How a plugin is used (`ProcessModes`, in a setup).
+/// Whether a plugin runs in time with the clock or as fast as it can (`ProcessModes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ProcessMode {
-    /// Realtime: blocks arrive as the clock runs; a block may be sent as prefetch.
+    /// Blocks arrive as the clock runs. A block may be sent as prefetch (computed ahead of time).
     Realtime,
-    /// Offline: faster or slower than realtime (`kOffline`); changing to or from it takes a new `setup_processing`.
+    /// Faster or slower than realtime, as when exporting a file (`kOffline`).
+    ///
+    /// Changing to or from it takes a new `setup_processing`.
     Offline,
 }
 
@@ -32,18 +34,27 @@ impl fmt::Display for ProcessMode {
     }
 }
 
-/// What `setupProcessing` is given, beside the sample type (`ProcessSetup`).
+/// What a plugin is told before it is activated: the sample rate and the largest block
+/// (`ProcessSetup`).
+///
+/// The sample type (`f32` or `f64`) is given to
+/// [`setup_processing`](crate::Plugin::setup_processing) as well.
 ///
 /// # Examples
+///
+/// Blocks of up to 512 frames at 48 kHz, for exporting a file:
 ///
 /// ```
 /// use tutti_vst3::{ProcessMode, ProcessSetup};
 /// use tutti_vst3::tutti_buffers::MaxBlock;
 /// use tutti_vst3::tutti_units::{SampleRate, Samples};
 ///
-/// let setup = ProcessSetup::new(MaxBlock::new(Samples::new(512)).unwrap(), SampleRate::new(48_000.0).unwrap())
-///     .with_mode(ProcessMode::Offline);
-/// assert_eq!(setup.mode, ProcessMode::Offline);
+/// let block = MaxBlock::new(Samples::new(512)).ok_or("block")?;
+/// let rate = SampleRate::new(48_000.0).ok_or("rate")?;
+/// let setup = ProcessSetup::new(block, rate);
+/// assert_eq!(setup.mode, ProcessMode::Realtime);
+/// assert_eq!(setup.with_mode(ProcessMode::Offline).mode, ProcessMode::Offline);
+/// # Ok::<(), &str>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -58,7 +69,7 @@ pub struct ProcessSetup {
 }
 
 impl ProcessSetup {
-    /// A realtime setup.
+    /// Creates a realtime setup. See [`ProcessSetup`] for an example.
     #[must_use]
     pub const fn new(max_block: MaxBlock, sample_rate: SampleRate) -> Self {
         Self {
@@ -68,7 +79,7 @@ impl ProcessSetup {
         }
     }
 
-    /// The setup's mode.
+    /// Sets the mode. See [`ProcessSetup`] for an example.
     #[must_use]
     pub const fn with_mode(mut self, mode: ProcessMode) -> Self {
         self.mode = mode;
@@ -76,7 +87,112 @@ impl ProcessSetup {
     }
 }
 
-/// One block, built on the audio thread from borrowed data.
+/// One block of audio to process: the buffers, events and parameter changes the plugin is given.
+///
+/// A *block* is a chunk of audio handled in one call. Build a `Process` on the audio thread from
+/// borrowed data, then give it to [`Processing::process`](crate::Processing::process). Building one
+/// allocates nothing. Every part is optional.
+///
+/// # Which buses
+///
+/// The inputs and outputs are *positional*: one buffer per active audio bus, in the plugin's own
+/// order. See [`BusLayout`](crate::BusLayout).
+///
+/// # What a block contains
+///
+/// - **Frames** are within `0..=max_block`; `0` is the form that only applies parameter changes.
+///   Every buffer contains exactly `frames`.
+/// - **Audio**: one buffer for each *active* audio bus, in `getBusInfo` order, each with the bus's
+///   channel count. An inactive bus gets no buffer from your app.
+/// - **Input events** are [`Events`] over a slice of
+///   [`Timed<Event>`](tutti_events::Timed): sorted by offset and by project position, each offset
+///   inside the block, at most the activation's [`EventCapacity`].
+/// - **Input parameter changes** are one [`ParamQueue`] per parameter id, points
+///   sorted by offset, values in `0..=1`, offsets inside the block.
+/// - **Output** goes to an [`OutEvents`] and an [`OutChanges`] built before the stream starts.
+///   `process` empties them when it starts, so read them between blocks.
+/// - **Prefetch** is per block ([`Process::prefetch`]). A setup configured
+///   [`ProcessMode::Offline`] always sends offline blocks.
+///
+/// The block value alone:
+///
+/// ```
+/// use tutti_vst3::Process;
+/// use tutti_vst3::tutti_units::Samples;
+///
+/// let block = Process::<f32>::new(Samples::new(64));
+/// assert!(format!("{block:?}").contains("frames"));
+/// ```
+///
+/// # Examples
+///
+/// The test instrument plays a note from an event, for one block:
+///
+/// ```
+/// use tutti_vst3::tutti_buffers::{ChannelCount, MaxBlock, PlanesMut};
+/// use tutti_vst3::tutti_events::{Events, Timed};
+/// use tutti_vst3::tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_vst3::tutti_param::ParamId;
+/// use tutti_vst3::tutti_units::{Frame, Normalized, SampleRate, Samples, Velocity};
+/// use tutti_vst3::{AudioBufferMut, BlockCapacity, BusChannel, ChangeCapacity, Event};
+/// use tutti_vst3::{EventCapacity, NoteOn, OutChanges, OutEvents, ParamPoint, ParamQueue};
+/// use tutti_vst3::{Process, ProcessSetup, Transport};
+/// # use tutti_vst3::{Host, Module};
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, tutti_vst3_test_plugin::library_path())?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.filter_map(Result::ok)
+/// #     .find(|c| c.is_instrument()).ok_or("none")?;
+/// # let plugin = factory.create_plugin(&Host::new(main, "docs")?, &class.id)?;
+/// # let setup = ProcessSetup::new(
+/// #     MaxBlock::new(Samples::new(64)).ok_or("block")?,
+/// #     SampleRate::new(48_000.0).ok_or("rate")?,
+/// # );
+/// # let mut plugin = plugin.setup_processing::<f32>(setup)?;
+/// # plugin.activate_default_buses()?;
+/// # let (mut plugin, mut processor) =
+/// #     plugin.activate(BlockCapacity::default(), BlockCapacity::default())?;
+/// # let (mut audio, _active) = plugin.enter_on_main_thread(&mut processor)?;
+/// let mut processing = audio.start_processing()?;
+///
+/// // A4 (note 69) from the first frame of the block.
+/// let note = NoteOn::new(
+///     BusChannel::new(0),
+///     NoteNumber::new(69).ok_or("note")?,
+///     Velocity::new(1.0).ok_or("velocity")?,
+/// );
+/// let notes = [Timed::new(Samples::new(0), Event::from(note))];
+/// let points = [ParamPoint::new(Samples::new(0), Normalized::new(0.5).ok_or("value")?)];
+/// let queues = [ParamQueue::new(ParamId::new(7), &points)];
+/// let transport = Transport::new().with_playing(true);
+///
+/// // The lists for what the plugin sends back are built once, ahead of time.
+/// let mut out_events = OutEvents::with_capacity(EventCapacity::default());
+/// let mut out_changes = OutChanges::with_capacity(ChangeCapacity::default());
+/// let mut samples = vec![0.0f32; 2 * 64];
+/// let mut outputs = [AudioBufferMut::from(PlanesMut::new(&mut samples, ChannelCount::STEREO)?)];
+///
+/// processing.process(
+///     Process::<f32>::new(Samples::new(64))
+///         .audio_inputs(&[]) // an instrument has no audio input
+///         .audio_outputs(&mut outputs)
+///         .in_events(Events::new(&notes, Samples::new(64))?)
+///         .out_events(&mut out_events)
+///         .in_changes(&queues)
+///         .out_changes(&mut out_changes)
+///         .transport(&transport)
+///         .steady_time(Frame::new(0))
+///         .prefetch(false),
+/// )?;
+///
+/// assert!(samples.iter().any(|&sample| sample != 0.0));
+/// // The test instrument copies each note to its output.
+/// assert_eq!(out_events.len(), 1);
+/// # Ok(())
+/// # }
+/// ```
 pub struct Process<'a, 'b, 'c, F: Float> {
     pub(crate) frames: Samples,
     pub(crate) audio_inputs: &'a [AudioInput<'c, F>],
@@ -91,7 +207,9 @@ pub struct Process<'a, 'b, 'c, F: Float> {
 }
 
 impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
-    /// A block of `frames` frames with no buses, no events and no changes.
+    /// Creates a block of `frames` frames with no buses, no events and no changes.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn new(frames: Samples) -> Self {
         Self {
@@ -108,64 +226,86 @@ impl<'a, 'b, 'c, F: Float> Process<'a, 'b, 'c, F> {
         }
     }
 
-    /// The input buses, one per audio input bus of the plugin, in `getBusInfo` order.
+    /// Sets the input buses, one per active audio input bus of the plugin, in the plugin's order
+    /// (`getBusInfo`).
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_inputs(mut self, inputs: &'a [AudioInput<'c, F>]) -> Self {
         self.audio_inputs = inputs;
         self
     }
 
-    /// The output buses, one per audio output bus of the plugin, in `getBusInfo` order.
+    /// Sets the output buses, one per active audio output bus of the plugin, in the plugin's order
+    /// (`getBusInfo`).
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn audio_outputs(mut self, outputs: &'b mut [AudioBufferMut<'c, F>]) -> Self {
         self.audio_outputs = Some(outputs);
         self
     }
 
-    /// The input events.
+    /// Sets the events that happen in this block. See [`Process`] for an example.
     #[must_use]
     pub fn in_events(mut self, events: Events<'a, Event<'a>>) -> Self {
         self.in_events = Some(events);
         self
     }
 
-    /// Where the plugin's output events go.
+    /// Sets the list that the plugin's output events go into. See [`Process`] for an example.
     #[must_use]
     pub fn out_events(mut self, out: &'b mut OutEvents) -> Self {
         self.out_events = Some(out);
         self
     }
 
-    /// The input parameter changes.
+    /// Sets the parameter changes that happen in this block. See [`Process`] for an example.
     #[must_use]
     pub fn in_changes(mut self, queues: &'a [ParamQueue<'a>]) -> Self {
         self.in_changes = queues;
         self
     }
 
-    /// Where the plugin's output parameter changes go.
+    /// Sets the list that the plugin's output parameter changes go into.
+    ///
+    /// Without one, the changes the plugin writes are dropped. See [`Process`] for an example.
+    ///
+    /// # Current implementation
+    ///
+    /// The dropped changes are also counted in
+    /// [`ProcessorCounts::changes_lost`](crate::ProcessorCounts::changes_lost), as if there had been
+    /// no room for them. This may change: do not rely on it.
     #[must_use]
     pub fn out_changes(mut self, out: &'b mut OutChanges) -> Self {
         self.out_changes = Some(out);
         self
     }
 
-    /// The samples since the start of the project, not counting loops (`continousTimeSamples`, marked valid
-    /// by `kContTimeValid`); unset, the plugin is told it has none. A time past `i64::MAX` refuses the block.
+    /// Sets the number of samples since the start of the project, not counting loops
+    /// (`continousTimeSamples`, marked valid by `kContTimeValid`).
+    ///
+    /// If unset, the plugin is told it has none. A time past `i64::MAX` refuses the block. See
+    /// [`Process`] for an example.
     #[must_use]
     pub fn steady_time(mut self, time: Frame) -> Self {
         self.steady_time = Some(time);
         self
     }
 
-    /// The transport. Without one the plugin gets a stopped transport.
+    /// Sets the transport. Without one the plugin gets a stopped transport.
+    ///
+    /// See [`Process`] for an example.
     #[must_use]
     pub fn transport(mut self, transport: &'a Transport) -> Self {
         self.transport = Some(transport);
         self
     }
 
-    /// Whether the block is sent as `kPrefetch` instead of `kRealtime`; refused under an offline setup.
+    /// Sets whether the block is sent as `kPrefetch` (computed ahead of time) instead of
+    /// `kRealtime`.
+    ///
+    /// Under an offline setup a prefetch block is refused. See [`Process`] for an example.
     #[must_use]
     pub fn prefetch(mut self, prefetch: bool) -> Self {
         self.prefetch = prefetch;
@@ -184,21 +324,28 @@ impl<F: Float> fmt::Debug for Process<'_, '_, '_, F> {
     }
 }
 
-/// The events a plugin wrote in a block: storage built before the stream starts.
+/// The events a plugin wrote during a block, such as notes it sends out.
 ///
-/// Give it to a block with [`Process::out_events`], read it between blocks (`process` empties it when the next
-/// block starts); events past its capacity are counted in [`losses`](Self::losses).
+/// Build it before the audio thread starts, give it to a block with [`Process::out_events`], and
+/// read it between blocks. `process` empties it when the next block starts. Events past its
+/// capacity are counted in [`losses`](Self::losses).
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::EventCapacity;
-/// use tutti_vst3::OutEvents;
+/// use tutti_vst3::{EventCapacity, OutEvents};
 ///
-/// let out = OutEvents::with_capacity(EventCapacity::default());
+/// let mut out = OutEvents::with_capacity(EventCapacity::default());
 /// assert!(out.is_empty());
-/// assert_eq!(out.iter().len(), 0);
+/// assert_eq!((out.len(), out.iter().len()), (0, 0));
+/// assert_eq!(out.losses(), Default::default());
+/// out.clear();
 /// ```
+///
+/// [`Process`] shows one being filled.
+// The lists a block fills are `Vec`s whose capacity is reserved when the list is built, and every push is
+// checked against it: a push past it is refused and counted, so nothing allocates in a block. They become
+// `tutti_rt_capped_vec::CappedVec`s when the crate adopts the split `tutti-rt` crates.
 pub struct OutEvents {
     pub(crate) items: Vec<(PlainEvent, Payload)>,
     pub(crate) arena: Arena,
@@ -207,7 +354,10 @@ pub struct OutEvents {
 }
 
 impl OutEvents {
-    /// A list of up to `capacity` events, and room for their payload.
+    /// Creates a list with room for `capacity` events and their data.
+    ///
+    /// This allocates. Make the list before the audio thread starts. See [`OutEvents`] for an
+    /// example.
     #[must_use]
     pub fn with_capacity(capacity: EventCapacity) -> Self {
         Self {
@@ -218,36 +368,38 @@ impl OutEvents {
         }
     }
 
-    /// The events written.
+    /// Returns how many events were written.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
-    /// Whether no event was written.
+    /// Returns `true` if no event was written.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
-    /// Empties the list.
+    /// Empties the list. It keeps its memory.
     #[inline]
     pub fn clear(&mut self) {
         self.items.clear();
         self.arena.clear();
     }
 
-    /// The events the list could not take after the plugin wrote them (the list was smaller than the
-    /// activation's capacity): cumulative.
+    /// Returns how many events the plugin wrote that the list could not take, in all blocks so far.
+    ///
+    /// That happens when the list is smaller than the activation's capacity.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
     }
 
-    /// The events, each at its offset in the block, in offset order. The binding stored only events it had checked,
-    /// so every one is yielded.
+    /// Returns the events, each at its offset in the block, in offset order.
+    ///
+    /// The binding stored only events it had checked, so every one is returned.
     #[must_use]
     #[inline]
     pub fn iter(&self) -> OutEventsIter<'_> {
@@ -276,7 +428,9 @@ impl<'a> IntoIterator for &'a OutEvents {
     }
 }
 
-/// The events of an [`OutEvents`], in offset order: an `ExactSizeIterator`. An event's data and text borrow the list.
+/// The events of an [`OutEvents`], in offset order.
+///
+/// It is an [`ExactSizeIterator`]. An event's data and text borrow the list.
 #[derive(Clone)]
 pub struct OutEventsIter<'a> {
     list: &'a OutEvents,
@@ -313,7 +467,24 @@ impl<'a> Iterator for OutEventsIter<'a> {
 impl ExactSizeIterator for OutEventsIter<'_> {}
 impl std::iter::FusedIterator for OutEventsIter<'_> {}
 
-/// The parameter changes a plugin wrote in a block.
+/// The parameter changes a plugin wrote during a block.
+///
+/// A plugin reports values it moves by itself, such as a level meter. Build the list before the
+/// audio thread starts and give it to a block with [`Process::out_changes`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{ChangeCapacity, OutChanges};
+///
+/// let mut out = OutChanges::with_capacity(ChangeCapacity::new(8, 16));
+/// assert!(out.is_empty());
+/// assert_eq!((out.len(), out.iter().len()), (0, 0));
+/// assert_eq!(out.losses(), Default::default());
+/// out.clear();
+/// ```
+///
+/// [`Process`] shows one being given to a block.
 pub struct OutChanges {
     pub(crate) queues: Vec<(u32, Vec<ParamPoint>)>,
     pub(crate) used: usize,
@@ -321,7 +492,10 @@ pub struct OutChanges {
 }
 
 impl OutChanges {
-    /// A list of up to `capacity.queues` parameters of up to `capacity.points` points each.
+    /// Creates a list with room for `capacity.queues` parameters of `capacity.points` points each.
+    ///
+    /// This allocates. Make the list before the audio thread starts. See [`OutChanges`] for an
+    /// example.
     #[must_use]
     pub fn with_capacity(capacity: ChangeCapacity) -> Self {
         Self {
@@ -333,33 +507,38 @@ impl OutChanges {
         }
     }
 
-    /// The parameters written.
+    /// Returns how many parameters were written.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
         self.used
     }
 
-    /// Whether no parameter was written.
+    /// Returns `true` if no parameter was written.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.used == 0
     }
 
-    /// Empties the list.
+    /// Empties the list. It keeps its memory.
     #[inline]
     pub fn clear(&mut self) {
         self.used = 0;
     }
 
-    /// The queues the list could not take: cumulative.
+    /// Returns how many parameters the list had no room for, in all blocks so far.
+    ///
+    /// # Current implementation
+    ///
+    /// Only whole parameters are counted. Points past the room of one parameter
+    /// ([`ChangeCapacity::points`]) are dropped without being counted. This may change.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
     }
 
-    /// The written parameters: each id with its points, sorted by offset.
+    /// Returns the parameters that were written, each with its points sorted by offset.
     #[must_use]
     #[inline]
     pub fn iter(&self) -> OutChangesIter<'_> {
@@ -378,7 +557,9 @@ impl<'a> IntoIterator for &'a OutChanges {
     }
 }
 
-/// The parameters of an [`OutChanges`]: an `ExactSizeIterator`, fused, that clones.
+/// The parameters of an [`OutChanges`].
+///
+/// It is an [`ExactSizeIterator`] and fused, and it can be cloned.
 #[derive(Clone)]
 pub struct OutChangesIter<'a> {
     queues: std::slice::Iter<'a, (u32, Vec<ParamPoint>)>,

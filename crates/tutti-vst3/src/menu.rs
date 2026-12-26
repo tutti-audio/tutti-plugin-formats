@@ -1,28 +1,29 @@
 //! Private: the `IContextMenu` a plugin is lent by `createContextMenu` (`ivstcontextmenu.h`).
 //!
-//! The menu is a [`PinnedWrapper`]: the plugin may keep it past the call that made it, so a count never frees
-//! it. The instance keeps at most [`MAX_MENUS`] in a registry on its main-only state; a menu whose count is
-//! back at the registry's own (the plugin released the one it was given) is ended and parked at the next
-//! request, before the cap is tested, and every menu is ended, before the plugin is terminated, when the plugin
-//! is dropped.
-//! Ending takes the builder, the host's items and the plugin's targets out of the menu on the main thread (when
-//! a call runs inside the menu, as it returns), so they drop there; an ended menu answers `kResultFalse` and
-//! touches nothing. An ended menu is never freed before the module unloads. One whose count is at the
-//! registry's own is armed again for the next request (the count is evidence, not proof: a stale reference
-//! then reaches a live menu, never freed memory); one the plugin still holds stays registered, and is parked
-//! for good when the plugin ends.
+//! The menu is a [`PinnedWrapper`]: the plugin may keep it past the call that made it, so a count
+//! never frees it. The instance keeps at most [`MAX_MENUS`] in a registry on its main-only state; a
+//! menu whose count is back at the registry's own (the plugin released the one it was given) is
+//! ended and parked at the next request, before the cap is tested, and every menu is ended, before
+//! the plugin is terminated, when the plugin is dropped. Ending takes the builder, the host's items
+//! and the plugin's targets out of the menu on the main thread (when a call runs inside the menu,
+//! as it returns), so they drop there; an ended menu answers `kResultFalse` and touches nothing. An
+//! ended menu is never freed before the module unloads. One whose count is at the registry's own is
+//! armed again for the next request (the count is evidence, not proof: a stale reference then
+//! reaches a live menu, never freed memory); one the plugin still holds stays registered, and is
+//! parked for good when the plugin ends.
 //!
-//! A menu whose `popup` the host answered with [`Popup::Later`] is *waiting*: the registry keeps the list
-//! `popup` was given, with the targets, and a reference to the menu, so the plugin's `release` does not end it.
-//! One menu at most is waiting. It ends when the app runs an item ([`run`]) or dismisses it ([`dismiss`], which
-//! the end of the view also calls), when a newer menu starts waiting, and with the plugin.
+//! A menu whose `popup` the host answered with [`Popup::Later`] is *waiting*: the registry keeps
+//! the list `popup` was given, with the targets, and a reference to the menu, so the plugin's
+//! `release` does not end it. One menu at most is waiting. It ends when the app runs an item
+//! ([`run`]) or dismisses it ([`dismiss`], which the end of the view also calls), when a newer menu
+//! starts waiting, and with the plugin.
 //!
 //! The menu is also the target of the host's items: `getItem` hands it out for them, and
 //! `executeMenuItem(tag)` runs the menu's [`run_host_item`](HostMenu).
 //!
-//! `popup` calls the builder inside the menu's cell, and the plugin's `executeMenuItem` only after the cell
-//! is free again, so the plugin's target may call the menu. [`run`] does the same, and calls the target with
-//! the registry's cell free too, so the target may ask for another menu.
+//! `popup` calls the builder inside the menu's cell, and the plugin's `executeMenuItem` only after
+//! the cell is free again, so the plugin's target may call the menu. [`run`] does the same, and
+//! calls the target with the registry's cell free too, so the target may ask for another menu.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -84,10 +85,11 @@ impl MenuState {
 pub(crate) struct Menu {
     host_state: Arc<HostState>,
     ended: AtomicBool,
-    /// The address of the menu's own `IContextMenuTarget` face, set once the wrapper exists: the host's items
-    /// hand it out. The wrapper is pinned, so the address stays valid.
+    /// The address of the menu's own `IContextMenuTarget` face, set once the wrapper exists: the
+    /// host's items hand it out. The wrapper is pinned, so the address stays valid.
     this: AtomicUsize,
-    /// The instance's main-only state, where the registry is: a menu that starts or stops waiting tells it.
+    /// The instance's main-only state, where the registry is: a menu that starts or stops waiting
+    /// tells it.
     owner: Weak<MainCell<MainState>>,
     state: MainCell<MenuState>,
 }
@@ -128,17 +130,17 @@ impl Menu {
         wrapper
     }
 
-    /// Arms an ended menu again with `state`, for the next request: the plugin's references are balanced (the
-    /// caller checked the count). False, with the menu left as it was, when the caller is not in the
-    /// main-thread context or a call is still running inside the menu.
+    /// Arms an ended menu again with `state`, for the next request: the plugin's references are
+    /// balanced (the caller checked the count). False, with the menu left as it was, when the
+    /// caller is not in the main-thread context or a call is still running inside the menu.
     fn rearm(&self, state: MenuState) -> Result<(), MenuState> {
         self.state.put_here(&self.host_state, state)?;
         self.ended.store(false, Ordering::Release);
         Ok(())
     }
 
-    /// Ends the menu: inert from here, the state dropped on the main thread (when a call runs inside the
-    /// menu, as that call returns).
+    /// Ends the menu: inert from here, the state dropped on the main thread (when a call runs
+    /// inside the menu, as that call returns).
     pub(crate) fn end(&self, main: MainThreadMarker) {
         self.ended.store(true, Ordering::Release);
         self.state.end(main);
@@ -148,8 +150,9 @@ impl Menu {
         !self.ended.load(Ordering::Acquire)
     }
 
-    /// Ends the menu from a host callback: as [`end`](Self::end), where the caller is in the main-thread
-    /// context. False when the call is off the main thread (the menu is left as it was).
+    /// Ends the menu from a host callback: as [`end`](Self::end), where the caller is in the
+    /// main-thread context. False when the call is off the main thread (the menu is left as it
+    /// was).
     fn end_here(&self) -> bool {
         if !self.state.end_here(&self.host_state) {
             return false;
@@ -388,8 +391,8 @@ impl IContextMenuTargetTrait for Menu {
 
 /// A menu the app has yet to choose from.
 pub(crate) struct Waiting {
-    /// The binding's own reference to the menu, which puts the menu's count above the registry's, so that it is
-    /// not reused.
+    /// The binding's own reference to the menu, which puts the menu's count above the registry's,
+    /// so that it is not reused.
     menu: ComPtr<IContextMenuTarget>,
     /// What `popup` was given, in order; a host item's target is the menu itself.
     items: Vec<Entry>,
@@ -409,8 +412,9 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    /// A menu over `state` for the plugin, with the count the plugin owns; null when there is no room (the
-    /// loss is counted). A menu the plugin released is armed again; one it still holds is never reused.
+    /// A menu over `state` for the plugin, with the count the plugin owns; null when there is no
+    /// room (the loss is counted). A menu the plugin released is armed again; one it still holds is
+    /// never reused.
     pub(crate) fn make(
         &mut self,
         host_state: &Arc<HostState>,
@@ -456,7 +460,8 @@ impl Registry {
         self.menus.iter().find(|menu| menu.address() == address)
     }
 
-    /// Makes `waiting` the waiting menu, ending the one it replaces, which is returned for the caller to drop.
+    /// Makes `waiting` the waiting menu, ending the one it replaces, which is returned for the
+    /// caller to drop.
     fn wait(&mut self, waiting: Waiting) -> Option<Waiting> {
         let new = waiting.address();
         let old = self.waiting.replace(waiting);
@@ -474,8 +479,8 @@ impl Registry {
         self.waiting.take_if(|w| w.address() == address)
     }
 
-    /// Takes the waiting menu to run its item `index`, with that item's target and tag. Nothing changes on an
-    /// error.
+    /// Takes the waiting menu to run its item `index`, with that item's target and tag. Nothing
+    /// changes on an error.
     fn choose(
         &mut self,
         index: usize,
@@ -506,7 +511,8 @@ impl Registry {
         }
     }
 
-    /// Ends the menu at `address` after its item ran, unless the plugin popped it up again meanwhile.
+    /// Ends the menu at `address` after its item ran, unless the plugin popped it up again
+    /// meanwhile.
     fn finish(&mut self, address: usize, main: MainThreadMarker) {
         if self.waiting.as_ref().is_none_or(|w| w.address() != address)
             && let Some(menu) = self.find(address)
@@ -524,8 +530,9 @@ impl Registry {
         Some(waiting)
     }
 
-    /// Ends every menu when the plugin ends. Each is parked: the plugin owns a count of its own (the one
-    /// `createContextMenu` gave it) until it releases it, and a thread of the plugin may be inside a call.
+    /// Ends every menu when the plugin ends. Each is parked: the plugin owns a count of its own
+    /// (the one `createContextMenu` gave it) until it releases it, and a thread of the plugin may
+    /// be inside a call.
     pub(crate) fn end_all(&mut self, host_state: &Arc<HostState>, main: MainThreadMarker) {
         // First, so that the binding's own reference does not count as the plugin's.
         drop(self.waiting.take());
@@ -537,7 +544,8 @@ impl Registry {
     }
 }
 
-/// Runs the item `index` of the waiting menu and ends the menu. The target is called with both cells free.
+/// Runs the item `index` of the waiting menu and ends the menu. The target is called with both
+/// cells free.
 pub(crate) fn run(
     state: &MainCell<MainState>,
     host_state: &HostState,

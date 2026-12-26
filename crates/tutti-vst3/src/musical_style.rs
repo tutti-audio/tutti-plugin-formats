@@ -1,5 +1,21 @@
-//! The values of the attribute [`STYLE`](crate::preset_attribute::STYLE) (`MusicalStyle`, `vstpresetkeys.h`),
-//! strings the plugin may give; the binding does not validate them.
+//! The styles of music a preset can say it is for.
+//!
+//! These are the values of [`preset_attribute::STYLE`](crate::preset_attribute::STYLE). A style and
+//! a sub-style are separated by `|`. A plugin may give other strings, and the binding does not
+//! check them.
+//!
+//! # Examples
+//!
+//! ```
+//! use tutti_vst3::musical_style;
+//!
+//! let (style, sub_style) = musical_style::BLUES_ELECTRIC_BLUES.split_once('|').unwrap();
+//! assert_eq!((style, sub_style), (musical_style::BLUES, "Electric Blues"));
+//! ```
+//!
+//! # Specification
+//!
+//! `MusicalStyle` (`vstpresetkeys.h`).
 
 /// `"Alternative/Indie"` (`kAlternativeIndie`).
 pub const ALTERNATIVE_INDIE: &str = "Alternative/Indie";

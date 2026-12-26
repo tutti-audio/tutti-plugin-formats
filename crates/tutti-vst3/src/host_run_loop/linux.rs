@@ -1,5 +1,5 @@
-//! The run loop as the host's objects keep it, on Linux: the instance's registrations, what a face of the
-//! loop registers with, and `IRunLoop` on the host context and the view's frame.
+//! The run loop as the host's objects keep it, on Linux: the instance's registrations, what a face
+//! of the loop registers with, and `IRunLoop` on the host context and the view's frame.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -80,7 +80,8 @@ impl RegistrarCell {
         Self(MainCell::new(main, registrar))
     }
 
-    /// Replaces the registrar, for another view. The caller has shown that no call runs inside the face.
+    /// Replaces the registrar, for another view. The caller has shown that no call runs inside the
+    /// face.
     pub(crate) fn rearm(&self, main: MainThreadMarker, registrar: Option<Registrar>) {
         drop(self.0.take(main));
         // An emptied cell takes a value unless a `with` runs on it, which none does.

@@ -6,17 +6,31 @@ use tutti_param::ParamId;
 use tutti_units::Unit;
 use tutti_vst3_sys::Steinberg::TUID;
 
-/// The SDK's `INLINE_UID (a, b, c, d)`: a class id from the four 32-bit words of its declaration.
+/// Creates a class id from the four 32-bit words of its declaration.
 ///
-/// The byte order of the result is the platform's (the SDK's `COM_COMPATIBLE`), as in the SDK.
+/// This is the SDK's `INLINE_UID (a, b, c, d)`. Use it to write down the id of a plugin you know.
+/// The byte order of the result depends on the platform (the SDK's `COM_COMPATIBLE`), as in the
+/// SDK. The text form is the same everywhere.
+///
+/// # Examples
+///
+/// The id of the SDK's `IComponent` interface, used here as a class id:
+///
+/// ```
+/// use tutti_vst3::inline_uid;
+///
+/// let id = inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+/// assert_eq!(id.to_string(), "E831FF31F2D54301928EBBEE25697802");
+/// assert_eq!("E831FF31F2D54301928EBBEE25697802".parse(), Ok(id));
+/// ```
 #[must_use]
 pub const fn inline_uid(a: u32, b: u32, c: u32, d: u32) -> ClassId {
     ClassId::from_tuid(tutti_vst3_sys::uid(a, b, c, d))
 }
 
-/// Exchanges the in-memory and the printed (`FUID::toString`) order of a `TUID`'s bytes. On Windows the
-/// `GUID`'s three leading fields are little-endian integers in memory and are printed as integers; elsewhere the
-/// two orders are the same. It is its own inverse.
+/// Exchanges the in-memory and the printed (`FUID::toString`) order of a `TUID`'s bytes. On Windows
+/// the `GUID`'s three leading fields are little-endian integers in memory and are printed as
+/// integers; elsewhere the two orders are the same. It is its own inverse.
 const fn swap_guid(b: [u8; 16]) -> [u8; 16] {
     if cfg!(windows) {
         [
@@ -40,14 +54,41 @@ const fn tuid_bytes(tuid: TUID) -> [u8; 16] {
     out
 }
 
-/// The id of a class a factory creates: 16 bytes (a `TUID`) in the platform's byte order.
+/// The id of one kind of plugin: 16 bytes, unique to the class.
+///
+/// A *class* is something a module can create, such as one effect or one instrument. Its id is
+/// what a project saves to find the plugin again. It is a `TUID` in the platform's byte order.
+///
+/// The bytes are laid out as the platform lays them out: a COM `GUID` on Windows, each of the four
+/// 32-bit words big-endian elsewhere. Build one with [`inline_uid`]. The text form is
+/// `FUID::toString`'s 32 hexadecimal characters, the form `moduleinfo.json` and snapshot file names
+/// carry. [`InterfaceId`] names an interface the same way.
+///
+/// The headers are `funknown.h` and `vsttypes.h`.
+///
+/// # Examples
+///
+/// Saving an id as text and reading it back, which gives the same id on every platform:
+///
+/// ```
+/// use tutti_vst3::ClassId;
+///
+/// let id: ClassId = "E831FF31F2D54301928EBBEE25697802".parse()?;
+/// assert_eq!(id.to_string().parse::<ClassId>(), Ok(id));
+///
+/// // The raw bytes are in the platform's own order.
+/// assert_eq!(ClassId::from_bytes(id.to_bytes()), id);
+/// # Ok::<(), tutti_vst3::ParseIdError>(())
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(into = "String", try_from = "String"))]
 pub struct ClassId([u8; 16]);
 
 impl ClassId {
-    /// A class id from the bytes of a `TUID`, as they are in memory on this platform.
+    /// Creates a class id from the bytes of a `TUID`, as they are in memory on this platform.
+    ///
+    /// See [`ClassId`] for an example.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
@@ -57,9 +98,9 @@ impl ClassId {
         Self(tuid_bytes(tuid))
     }
 
-    /// A class id from its 16 bytes in the order they are printed (`FUID::toString`, `moduleinfo.json`):
-    /// the big-endian bytes of the four `u32`s [`inline_uid`] takes. The same bytes give the same id on
-    /// every platform, as the same text does.
+    /// A class id from its 16 bytes in the order they are printed (`FUID::toString`,
+    /// `moduleinfo.json`): the big-endian bytes of the four `u32`s [`inline_uid`] takes. The same
+    /// bytes give the same id on every platform, as the same text does.
     ///
     /// # Examples
     ///
@@ -74,7 +115,9 @@ impl ClassId {
         Self(swap_guid(bytes))
     }
 
-    /// The bytes of the `TUID`, as they are in memory on this platform.
+    /// Returns the bytes of the `TUID`, as they are in memory on this platform.
+    ///
+    /// See [`ClassId`] for an example.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; 16] {
         self.0
@@ -116,13 +159,15 @@ impl From<ClassId> for [u8; 16] {
     }
 }
 
-/// The text is not 32 hexadecimal characters: the error of [`ClassId`]'s [`FromStr`] and of [`InterfaceId`]'s.
+/// The text is not an id: an id is 32 hexadecimal characters.
+///
+/// [`ClassId`] and [`InterfaceId`] return it from [`FromStr`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("an id is 32 hexadecimal characters")]
 pub struct ParseIdError;
 
-/// Reads `FUID::toString`'s text: exactly 32 hexadecimal digits, upper or lower case, and nothing else (no
-/// sign, no separator, no whitespace). The same text gives the same id on every platform.
+/// Reads `FUID::toString`'s text: exactly 32 hexadecimal digits, upper or lower case, and nothing
+/// else (no sign, no separator, no whitespace). The same text gives the same id on every platform.
 ///
 /// # Errors
 ///
@@ -185,22 +230,40 @@ impl TryFrom<String> for ClassId {
     }
 }
 
-/// The id of an interface: 16 bytes (a `TUID`) in the platform's byte order. The generated bindings carry
-/// every interface's id; this type names one to ask a plugin for, as
-/// [`Plugin::raw_component_interface`](crate::Plugin::raw_component_interface) does.
+/// The id of a plugin interface: 16 bytes.
+///
+/// An *interface* is a set of methods a plugin may offer beyond the required ones. This type names
+/// one to ask a plugin for, as
+/// [`Plugin::raw_component_interface`](crate::Plugin::raw_component_interface) does. It is a
+/// `TUID` in the platform's byte order.
+///
+/// # Examples
+///
+/// Reading an id from text and from its raw bytes:
+///
+/// ```
+/// use tutti_vst3::InterfaceId;
+///
+/// let id: InterfaceId = "E831FF31F2D54301928EBBEE25697802".parse()?;
+/// assert_eq!(InterfaceId::from_bytes(id.to_bytes()), id);
+/// # Ok::<(), tutti_vst3::ParseIdError>(())
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(into = "String", try_from = "String"))]
 pub struct InterfaceId([u8; 16]);
 
 impl InterfaceId {
-    /// An interface id from the bytes of a `TUID`, as they are in memory on this platform.
+    /// Creates an interface id from the bytes of a `TUID`, as they are in memory on this platform.
+    ///
+    /// See [`InterfaceId`] for an example.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
 
-    /// The SDK's `INLINE_UID (a, b, c, d)` for an interface: the same bytes [`inline_uid`] gives a class id.
+    /// The SDK's `INLINE_UID (a, b, c, d)` for an interface: the same bytes [`inline_uid`] gives a
+    /// class id.
     ///
     /// # Examples
     ///
@@ -229,7 +292,9 @@ impl InterfaceId {
         Self(swap_guid(bytes))
     }
 
-    /// The bytes of the `TUID`, as they are in memory on this platform.
+    /// Returns the bytes of the `TUID`, as they are in memory on this platform.
+    ///
+    /// See [`InterfaceId`] for an example.
     #[must_use]
     pub const fn to_bytes(self) -> [u8; 16] {
         self.0
@@ -256,7 +321,8 @@ impl fmt::Display for InterfaceId {
     }
 }
 
-/// Reads an interface id from the text [`ClassId`] reads (and `Display` writes): 32 hexadecimal digits.
+/// Reads an interface id from the text [`ClassId`] reads (and `Display` writes): 32 hexadecimal
+/// digits.
 ///
 /// # Errors
 ///
@@ -275,15 +341,19 @@ impl fmt::Debug for InterfaceId {
     }
 }
 
-/// A speaker arrangement: one bit per speaker (`SpeakerArrangement`, `vstspeaker.h`).
+/// Which speaker each channel of a bus feeds: one bit per speaker.
 ///
-/// The bits in ascending order are the channels in order. The binding names only [`EMPTY`](Self::EMPTY),
-/// [`LEFT`](Self::LEFT), [`MONO`](Self::MONO) and [`STEREO`](Self::STEREO); any other arrangement is its bits,
-/// from `from_bits`. A mask of 0 is no speaker. A mask and a
-/// [`ChannelMap`](tutti_buffers::ChannelMap) convert into each other (`From` and `TryFrom`), which is how to read
-/// which speaker each channel feeds.
+/// This is VST 3's `SpeakerArrangement` (`vstspeaker.h`). The bits in ascending order are the
+/// channels in order. A mask of 0 is no speaker.
+///
+/// The crate names only [`EMPTY`](Self::EMPTY), [`LEFT`](Self::LEFT), [`MONO`](Self::MONO) and
+/// [`STEREO`](Self::STEREO). Any other arrangement is its bits, given to
+/// [`from_bits`](Self::from_bits). To read which speaker each channel feeds, convert between a mask
+/// and a [`ChannelMap`](tutti_buffers::ChannelMap) with `From` and `TryFrom`.
 ///
 /// # Examples
+///
+/// Three speakers in front, and stereo:
 ///
 /// ```
 /// use tutti_vst3::SpeakerMask;
@@ -291,6 +361,7 @@ impl fmt::Debug for InterfaceId {
 /// // `k30Cine`: L, R and C are bits 0, 1 and 2.
 /// let three = SpeakerMask::from_bits(0b111);
 /// assert_eq!(three.channels().count(), 3);
+/// assert_eq!(three.bits(), 0b111);
 /// assert_eq!(SpeakerMask::STEREO.channels(), tutti_vst3::tutti_buffers::ChannelCount::STEREO);
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -315,19 +386,25 @@ impl SpeakerMask {
     /// Stereo: left and right (`kStereo`).
     pub const STEREO: Self = Self(0b11);
 
-    /// A mask from its bits (every `u64` is an arrangement).
+    /// Creates a mask from its bits. Every `u64` is an arrangement.
+    ///
+    /// See [`SpeakerMask`] for an example.
     #[must_use]
     pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
-    /// The bits.
+    /// Returns the bits, one per speaker.
+    ///
+    /// See [`SpeakerMask`] for an example.
     #[must_use]
     pub const fn bits(self) -> u64 {
         self.0
     }
 
-    /// The channels the arrangement has: one per set bit (at most 64).
+    /// Returns how many channels the arrangement has: one per set bit, at most 64.
+    ///
+    /// See [`SpeakerMask`] for an example.
     #[must_use]
     pub const fn channels(self) -> ChannelCount {
         // `count_ones` of a `u64` is at most 64, which fits a `u16`.
@@ -407,7 +484,8 @@ mod tests {
     }
 }
 
-/// The largest parameter id a plugin may use: ids above it are reserved for the host (`vsttypes.h`).
+/// The largest parameter id a plugin may use: ids above it are reserved for the host
+/// (`vsttypes.h`).
 pub(crate) const MAX_PARAM_ID: u32 = 0x7FFF_FFFF;
 
 /// A plugin's parameter id as a [`ParamId`], or `None` for a value the plugin may not use (above
@@ -416,8 +494,8 @@ pub(crate) fn param_id(raw: u32) -> Option<ParamId> {
     (raw <= MAX_PARAM_ID).then(|| ParamId::new(raw))
 }
 
-/// The id of a unit (`UnitID`): `0` is the root unit, which every plugin with units has. `new` refuses a
-/// negative number (`kNoParentUnitId` is `-1`, "no unit"), and so does deserializing.
+/// The id of a unit (`UnitID`): `0` is the root unit, which every plugin with units has. `new`
+/// refuses a negative number (`kNoParentUnitId` is `-1`, "no unit"), and so does deserializing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(min = 0, max = 2147483647))]
 #[unit(Serde(feature = "serde"))]
@@ -434,8 +512,8 @@ impl fmt::Display for UnitId {
     }
 }
 
-/// The id of a program list (`ProgramListID`). `new` refuses a negative number (`kNoProgramListId` is `-1`, "no
-/// list"), and so does deserializing.
+/// The id of a program list (`ProgramListID`). `new` refuses a negative number (`kNoProgramListId`
+/// is `-1`, "no list"), and so does deserializing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Unit)]
 #[unit(range(min = 0, max = 2147483647))]
 #[unit(Serde(feature = "serde"))]

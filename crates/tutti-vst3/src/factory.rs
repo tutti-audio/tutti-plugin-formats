@@ -19,7 +19,7 @@ use crate::text;
 use crate::tresult::{Reading, read};
 
 bitflags! {
-    /// What the factory says of itself (`PFactoryInfo::FactoryFlags`).
+    /// What a module's factory says about itself (`PFactoryInfo::FactoryFlags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct FactoryFlags: u32 {
@@ -35,7 +35,7 @@ bitflags! {
 }
 
 bitflags! {
-    /// What a component class says of itself (`PClassInfo2::classFlags`).
+    /// What a plugin class says about itself (`PClassInfo2::classFlags`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ClassFlags: u32 {
@@ -46,7 +46,9 @@ bitflags! {
     }
 }
 
-/// What the factory says of itself (`PFactoryInfo`): the vendor and what it supports.
+/// Who made a module, and what its factory supports (`PFactoryInfo`).
+///
+/// [`Factory::info`] reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -62,7 +64,17 @@ pub struct FactoryInfo {
 }
 
 impl FactoryInfo {
-    /// A factory's information from its four parts.
+    /// Creates a factory's information from its four parts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{FactoryFlags, FactoryInfo};
+    ///
+    /// let info = FactoryInfo::new("Acme", "https://acme.example", "dev@acme.example", FactoryFlags::UNICODE);
+    /// assert_eq!(info.vendor, "Acme");
+    /// assert!(info.flags.contains(FactoryFlags::UNICODE));
+    /// ```
     #[must_use]
     pub fn new(
         vendor: impl Into<String>,
@@ -79,19 +91,21 @@ impl FactoryInfo {
     }
 }
 
-/// How many instances of a class can exist.
+/// How many instances of a plugin class can exist at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Cardinality {
     /// As many as memory allows (`kManyInstances`).
     Unlimited,
-    /// At most this many. Any `PClassInfo::cardinality` but `kManyInstances` (`0x7FFFFFFF`) is this; a negative
-    /// one is [`ErrorKind::Malformed`].
+    /// At most this many. Any `PClassInfo::cardinality` but `kManyInstances` (`0x7FFFFFFF`) is
+    /// this; a negative one is [`ErrorKind::Malformed`].
     Limited(u32),
 }
 
-/// A class's category: one of the strings the headers define, else the factory's text.
+/// What kind of thing a class is.
+///
+/// It is one of the strings the headers define, or else the factory's own text.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -154,7 +168,7 @@ impl Category {
     }
 }
 
-/// Where a [`ClassInfo`] came from: which factory call answered, or the bundle's `moduleinfo.json`.
+/// Where a [`ClassInfo`] came from: a call to the factory, or the bundle's `moduleinfo.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -169,24 +183,47 @@ pub enum InfoSource {
     ModuleInfo,
 }
 
-/// One class of a factory.
+/// What a module says about one plugin it can create: name, maker, category and id.
 ///
-/// A class a factory answered is read with [`Factory::class_infos`]; one read from a bundle's
-/// `moduleinfo.json` (the opt-in `moduleinfo` feature) has [`InfoSource::ModuleInfo`]. [`new`](Self::new) and
-/// the `with_` methods build one from parts; the other fields are public.
+/// [`Factory::class_infos`] lists them. A record read from a bundle's `moduleinfo.json` (the
+/// `moduleinfo` feature) has [`InfoSource::ModuleInfo`]. [`new`](Self::new) and the `with_` methods
+/// build one from parts, and the fields are public for reading.
+///
+/// A class's *sub-categories* say what sort of plugin it is, as `Fx` for an effect or
+/// `Instrument|Synth` for a synthesizer.
+///
+/// Classifying a class (an instrument, an effect) is your app's:
+/// [`sub_categories`](Self::sub_categories) splits the `'|'`-separated field, and
+/// [`plug_type`](crate::plug_type) names the strings the headers define. A
+/// [`Category::AudioEffect`] class is a component; the others are its controller and compatibility
+/// classes. A class read from `moduleinfo.json` needs no loaded module.
+///
+/// A record is an owned copy of what the module said.
 ///
 /// # Examples
 ///
+/// Describing a synthesizer:
+///
 /// ```
-/// use tutti_vst3::{Cardinality, ClassInfo, InfoSource};
+/// use tutti_vst3::{Cardinality, Category, ClassFlags, ClassInfo, InfoSource};
 /// use tutti_vst3::inline_uid;
 ///
 /// let class = ClassInfo::new(inline_uid(1, 2, 3, 4), "Synth", InfoSource::ClassInfo)
 ///     .with_cardinality(Cardinality::Limited(1))
+///     .with_category(Category::AudioEffect)
+///     .with_vendor("Acme")
+///     .with_version("1.0.0")
+///     .with_sdk_version("VST 3.8.0")
+///     .with_class_flags(ClassFlags::DISTRIBUTABLE)
 ///     .with_sub_categories("Instrument|Synth");
+///
 /// assert_eq!(class.name, "Synth");
+/// assert_eq!(class.sub_categories_text(), "Instrument|Synth");
 /// assert_eq!(class.sub_categories().collect::<Vec<_>>(), ["Instrument", "Synth"]);
+/// assert!(class.is_instrument() && !class.is_effect());
+/// assert!(class.has_sub_category("Synth"));
 /// assert_eq!(class.source, InfoSource::ClassInfo);
+/// assert_eq!(class.to_string(), "Synth (Acme)");
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -200,12 +237,13 @@ pub struct ClassInfo {
     pub category: Category,
     /// The class's name.
     pub name: String,
-    /// The vendor; the factory's when the class gave none (and always the factory's at [`InfoSource::ClassInfo`], which
-    /// carries none).
+    /// The vendor; the factory's when the class gave none (and always the factory's at
+    /// [`InfoSource::ClassInfo`], which carries none).
     pub vendor: String,
     /// The class's version; empty at [`InfoSource::ClassInfo`].
     pub version: String,
-    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`); empty at [`InfoSource::ClassInfo`].
+    /// The SDK version the class was built with (`PClassInfo2::sdkVersion`); empty at
+    /// [`InfoSource::ClassInfo`].
     pub sdk_version: String,
     /// The class flags; empty at [`InfoSource::ClassInfo`].
     pub class_flags: ClassFlags,
@@ -215,26 +253,30 @@ pub struct ClassInfo {
 }
 
 impl ClassInfo {
-    /// Whether the class lists the sub-category `name` (`Fx`, `Instrument`, ...), compared exactly.
+    /// Returns `true` if the class lists the sub-category `name`, compared exactly.
+    ///
+    /// See [`ClassInfo`] for an example.
     #[must_use]
     pub fn has_sub_category(&self, name: &str) -> bool {
         self.sub_categories().any(|s| s == name)
     }
 
-    /// Whether the class is an effect: it lists the sub-category `Fx`.
+    /// Returns `true` if the class is an effect: it lists the sub-category `Fx`.
     #[must_use]
     pub fn is_effect(&self) -> bool {
         self.has_sub_category("Fx")
     }
 
-    /// Whether the class is an instrument: it lists the sub-category `Instrument`.
+    /// Returns `true` if the class is an instrument: it lists the sub-category `Instrument`.
     #[must_use]
     pub fn is_instrument(&self) -> bool {
         self.has_sub_category("Instrument")
     }
 
-    /// A class of this `id` and `name`, as `source` reports it: every other field is empty and the cardinality
-    /// is [`Cardinality::Unlimited`].
+    /// Creates a record for the class `id`, named `name`, as `source` reports it.
+    ///
+    /// Every other field is empty, and the cardinality is [`Cardinality::Unlimited`]. See
+    /// [`ClassInfo`] for an example.
     #[must_use]
     pub fn new(id: ClassId, name: impl Into<String>, source: InfoSource) -> Self {
         Self {
@@ -251,62 +293,67 @@ impl ClassInfo {
         }
     }
 
-    /// With this cardinality.
+    /// Sets how many instances may exist. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_cardinality(mut self, cardinality: Cardinality) -> Self {
         self.cardinality = cardinality;
         self
     }
 
-    /// With this category.
+    /// Sets the category. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_category(mut self, category: Category) -> Self {
         self.category = category;
         self
     }
 
-    /// With this vendor.
+    /// Sets the vendor. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_vendor(mut self, vendor: impl Into<String>) -> Self {
         self.vendor = vendor.into();
         self
     }
 
-    /// With this version.
+    /// Sets the version. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
         self
     }
 
-    /// With this SDK version.
+    /// Sets the SDK version. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_sdk_version(mut self, sdk_version: impl Into<String>) -> Self {
         self.sdk_version = sdk_version.into();
         self
     }
 
-    /// With these class flags.
+    /// Sets the class flags. See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_class_flags(mut self, class_flags: ClassFlags) -> Self {
         self.class_flags = class_flags;
         self
     }
 
-    /// With these sub-categories, as the `'|'`-separated text of [`sub_categories_text`](Self::sub_categories_text).
+    /// Sets the sub-categories, as the `'|'`-separated text that
+    /// [`sub_categories_text`](Self::sub_categories_text) returns.
+    ///
+    /// See [`ClassInfo`] for an example.
     #[must_use]
     pub fn with_sub_categories(mut self, sub_categories: impl Into<String>) -> Self {
         self.sub_categories = sub_categories.into();
         self
     }
 
-    /// The `'|'`-separated sub-categories (`Fx`, `Instrument|Synth`, ...) as one text; empty at [`InfoSource::ClassInfo`].
+    /// Returns the sub-categories as one `'|'`-separated text, such as `Instrument|Synth`.
+    ///
+    /// It is empty at [`InfoSource::ClassInfo`].
     #[must_use]
     pub fn sub_categories_text(&self) -> &str {
         &self.sub_categories
     }
 
-    /// The sub-categories, split at `'|'`; an empty part is left out.
+    /// Returns the sub-categories one at a time, split at `'|'`. Empty parts are left out.
     pub fn sub_categories(&self) -> impl Iterator<Item = &str> {
         self.sub_categories.split('|').filter(|s| !s.is_empty())
     }
@@ -316,10 +363,40 @@ fn malformed(operation: Call, reason: &'static str) -> Error {
     Error::malformed(operation, reason)
 }
 
-/// A module's factory: what the module says of itself and the classes it can create.
+/// A module's list of plugins, and the way to create them.
 ///
-/// It borrows the [`Module`] it came from ([`Module::factory`]) and is read on the main thread. See the
-/// module docs.
+/// Every VST 3 module has one *factory*. A *class* is one kind of plugin it can create. The factory
+/// borrows the [`Module`] it came from ([`Module::factory`]) and is used on the main thread.
+///
+/// The factory is described in `ipluginbase.h`.
+///
+/// # Examples
+///
+/// Listing the effects of a module and creating the first one:
+///
+/// ```
+/// use tutti_vst3::{Host, Module};
+/// use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// let module = Module::open(main, path)?;
+/// let factory = module.factory(main);
+///
+/// let class = factory
+///     .class_infos()?
+///     .filter_map(Result::ok)
+///     .find(|class| class.is_effect())
+///     .ok_or("no effect")?;
+/// // The same record can be looked up again by its id.
+/// assert_eq!(factory.class_info(&class.id)?, class);
+///
+/// let host = Host::new(main, "my host")?;
+/// let plugin = factory.create_plugin(&host, &class.id)?;
+/// plugin.close().map_err(tutti_vst3::Error::from)?;
+/// # Ok(())
+/// # }
+/// ```
 pub struct Factory<'m> {
     pub(crate) module: &'m Module,
     pub(crate) main: MainThreadMarker,
@@ -359,12 +436,15 @@ impl<'m> Factory<'m> {
         }
     }
 
-    /// What the factory says of itself (`getFactoryInfo`).
+    /// Returns who made the module and what its factory supports (`getFactoryInfo`).
     ///
     /// # Errors
     ///
-    /// "read the factory's information": [`ErrorKind::Refused`] (or the kind the plugin's answer names) when the factory
-    /// does not answer `kResultOk`, [`ErrorKind::Malformed`] for text that is not UTF-8.
+    /// The reason starts "read the factory's information".
+    ///
+    /// - [`ErrorKind::Refused`] (or the kind the plugin's answer names) if the factory does not
+    ///   answer `kResultOk`.
+    /// - [`ErrorKind::Malformed`] for text that is not UTF-8.
     ///
     /// # Examples
     ///
@@ -398,23 +478,29 @@ impl<'m> Factory<'m> {
         })
     }
 
-    /// The classes, in the factory's order. `len` is `countClasses` read once; an item the factory
-    /// refuses or finds malformed is that item's `Err` and the walk goes on. The iterator is exact-sized
-    /// (`len` is what is left to read) and fused. A count above 1,048,576 (2^20) is one `Err` item of
+    /// Returns the classes of the module, in the factory's order.
+    ///
+    /// The count is read once, so the iterator knows its length. It is exact-sized (`len` is what
+    /// is left to read) and fused. An item the factory refuses, or finds malformed, is that item's
+    /// `Err` and the walk goes on. A count above 1,048,576 (2^20) is one `Err` item of
     /// [`ErrorKind::Malformed`] and the end of the walk.
     ///
-    /// An item is read with `getClassInfoUnicode` when the factory has `IPluginFactory3`, and where that does
-    /// not answer `kResultOk` for the index, with `getClassInfo2` and then `getClassInfo`, as the SDK does.
+    /// An item is read with `getClassInfoUnicode` when the factory has `IPluginFactory3`. Where
+    /// that does not answer `kResultOk` for the index, `getClassInfo2` and then `getClassInfo` are
+    /// tried, as the SDK does.
     ///
     /// # Errors
     ///
-    /// The call itself fails with "read a class" and [`ErrorKind::Malformed`] when the count is
-    /// negative, and with "read the factory's information" as [`info`](Self::info) when the factory's own information
-    /// (whose vendor a class without one takes) cannot be read.
+    /// The call itself fails with "read a class" and [`ErrorKind::Malformed`] if the count is
+    /// negative. It fails as [`info`](Self::info) does if the factory's information cannot be read,
+    /// because a class without a vendor takes the factory's.
     ///
-    /// Each item fails with "read a class": [`ErrorKind::Refused`] (or the kind the plugin's answer
-    /// names) when no call answers `kResultOk` for the index, [`ErrorKind::Malformed`] for text that is not
-    /// UTF-8 (UTF-16 with an unpaired surrogate at the unicode tier) or a negative cardinality.
+    /// Each item fails with "read a class":
+    ///
+    /// - [`ErrorKind::Refused`] (or the kind the plugin's answer names) if no call answers
+    ///   `kResultOk` for the index.
+    /// - [`ErrorKind::Malformed`] for text that is not UTF-8 (UTF-16 with an unpaired surrogate for
+    ///   the Unicode call) or a negative cardinality.
     ///
     /// # Examples
     ///
@@ -457,12 +543,15 @@ impl<'m> Factory<'m> {
         ))
     }
 
-    /// The class named `id`, by a scan of the classes.
+    /// Returns the class with the id `id`, found by a scan of the classes.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] when the factory lists no such class. As [`class_infos`](Self::class_infos) and its items. The first item that fails ends the scan with its
-    /// error, even if the class would come later.
+    /// - [`ErrorKind::NotFound`] if the factory lists no such class.
+    /// - Otherwise as [`class_infos`](Self::class_infos) and its items. The first item that fails
+    ///   ends the scan with its error, even if the class would come later.
+    ///
+    /// See [`Factory`] for an example.
     pub fn class_info(&self, id: &ClassId) -> Result<ClassInfo, Error> {
         for info in self.class_infos()? {
             let info = info?;
@@ -477,40 +566,55 @@ impl<'m> Factory<'m> {
         ))
     }
 
-    /// Creates the plugin of class `class`: the component, its controller (a separate class or the component
-    /// itself), the connection between them and the component handler.
+    /// Creates the plugin of class `class`, ready to set up.
     ///
-    /// The order is `createInstance`, `initialize` of the component, then of a separate controller,
-    /// `setComponentHandler` and, for a two-component plugin, `connect` of both sides. A two-component
-    /// plugin's creation ends with the component's state given to its controller (`IComponent::getState`,
-    /// then `IEditController::setComponentState` with those bytes). A component that refuses or writes nothing
-    /// leaves the controller uncalled; neither side's refusal is an error here.
+    /// The new plugin is initialized and connected. It has two parts, the *component* (which
+    /// processes audio) and the *edit controller* (which holds the parameters and the editor
+    /// window). They are one object or two classes.
     ///
-    /// No `setIoMode` is sent ([`create_plugin_with_io_mode`](Self::create_plugin_with_io_mode) sends one). A
-    /// plugin without an edit controller is legal
+    /// # The order of the calls
+    ///
+    /// `createInstance` and `initialize` of the component come first, then of a separate
+    /// controller, then `setComponentHandler`. For a two-part plugin, `connect` of both sides
+    /// follows.
+    ///
+    /// A two-part plugin's creation ends with the component's state given to its controller
+    /// (`IComponent::getState`, then `IEditController::setComponentState` with those bytes), as the
+    /// SDK's `basewrapper.cpp` does. So the controller's parameters are the component's from the
+    /// start. A component that refuses or writes nothing leaves the controller uncalled. Neither
+    /// side's refusal is an error here.
+    ///
+    /// No `setIoMode` is sent ([`create_plugin_with_io_mode`](Self::create_plugin_with_io_mode)
+    /// sends one). A plugin without an edit controller is legal
     /// ([`Plugin::has_controller`](Plugin::has_controller)).
     ///
     /// # Errors
     ///
-    /// "create the plugin", except that a refused `connect` (either of the two
-    /// connections of a two-component plugin) is "connect the components", and a controller whose parameters
-    /// cannot be listed has "read a parameter":
+    /// The reason starts "create the plugin". A refused `connect` (either of the two connections of
+    /// a two-part plugin) is "connect the components", and a controller whose parameters cannot be
+    /// listed is "read a parameter".
     ///
-    /// - [`ErrorKind::NotFound`] for an id the factory does not list or cannot create (also for the controller's class
-    ///   of a two-component plugin). The class's [`ClassInfo`] is read first, as [`class_info`](Self::class_info)
-    ///   reads it, and its errors are that call's.
-    /// - [`ErrorKind::Unsupported`] when the class has no `IComponent`, or the component no `IAudioProcessor` or
-    ///   `IPluginBase`.
-    /// - [`ErrorKind::Refused`] when a call declines (`setIoMode` may answer `kNotImplemented`; `initialize` of
-    ///   the component and of a separate controller, `setComponentHandler` and `connect` must answer
-    ///   `kResultOk`), or the kind the plugin's answer names (`kNotImplemented` of a call that needs it is
-    ///   [`ErrorKind::Unsupported`], `kNotInitialized` is [`ErrorKind::WrongState`], `kOutOfMemory` is
+    /// - [`ErrorKind::NotFound`] for an id the factory does not list or cannot create (also for the
+    ///   controller's class of a two-part plugin). The class's [`ClassInfo`] is read first, as
+    ///   [`class_info`](Self::class_info) reads it, and its errors are that call's.
+    /// - [`ErrorKind::Unsupported`] if the class has no `IComponent`, or the component no
+    ///   `IAudioProcessor` or `IPluginBase`.
+    /// - [`ErrorKind::Refused`] if a call declines (`setIoMode` may answer `kNotImplemented`;
+    ///   `initialize` of the component and of a separate controller, `setComponentHandler` and
+    ///   `connect` must answer `kResultOk`), or the kind the plugin's answer names
+    ///   (`kNotImplemented` of a call that needs it is [`ErrorKind::Unsupported`],
+    ///   `kNotInitialized` is [`ErrorKind::WrongState`], `kOutOfMemory` is
     ///   [`ErrorKind::OutOfMemory`]).
-    /// - [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, for a two-component plugin whose
-    ///   parts lack `IConnectionPoint`, and for a controller whose parameter count is negative or above what
-    ///   the binding supports.
+    /// - [`ErrorKind::Malformed`] for a reply that cannot be a legal answer, for a two-part plugin
+    ///   whose parts lack `IConnectionPoint`, and for a controller whose parameter count is
+    ///   negative or above what the binding supports.
     ///
     /// What was initialized is terminated before the error returns.
+    ///
+    /// Both parts are initialized with the host context. The component's `getControllerClassId`
+    /// names the class of a separate controller. The two are connected through `IConnectionPoint`,
+    /// by proxies that deliver on the main thread, and the controller is given the component
+    /// handler.
     ///
     /// # Examples
     ///
@@ -530,12 +634,14 @@ impl<'m> Factory<'m> {
         crate::plugin::create(self, class, host, None)
     }
 
-    /// As [`create_plugin`](Self::create_plugin), with `setIoMode` between `createInstance` and `initialize`;
-    /// its `kNotImplemented` is success.
+    /// Creates the plugin, and tells it how it is going to be used.
+    ///
+    /// It is [`create_plugin`](Self::create_plugin) with `setIoMode` between `createInstance` and
+    /// `initialize`. A plugin that answers `kNotImplemented` to it is taken as success.
     ///
     /// # Errors
     ///
-    /// Those of [`create_plugin`](Self::create_plugin); a `setIoMode` that declines is
+    /// Those of [`create_plugin`](Self::create_plugin). A `setIoMode` that declines is
     /// [`ErrorKind::Refused`].
     ///
     /// # Examples
@@ -644,21 +750,47 @@ impl<'m> Factory<'m> {
         self.create_object(Call::CreatePlugin, class, I::IID.as_ptr().cast())
     }
 
-    /// `createInstance` of `class` asking for the interface `iid` names, as an opaque ref-counted pointer
-    /// with no safe method on it: the object is created on its own, with no host context, no `initialize` and
-    /// no connection, so what it needs of the host before use is the caller's. The caller's value releases the
-    /// reference (on the main thread, which this factory is on, as `Release` runs plugin code).
+    /// Creates an object of `class` for the interface `iid`, as a bare pointer.
     ///
-    /// The [`RawInterface`] borrows the factory and so the module: the object's code stays loaded while it
-    /// lives. Using the pointer is the caller's `unsafe`: cast it to the C type `iid` names and call it under
-    /// the header's thread rules.
+    /// Use it for an interface this crate has no safe wrapper for. The object is created on its
+    /// own, with no host context, no `initialize` and no connection, so what it needs of the host
+    /// before use is the caller's. The returned value releases the reference when it drops, on the
+    /// main thread this factory is on, because `Release` runs plugin code.
+    ///
+    /// The [`RawInterface`] borrows the factory and so the module: the object's code stays loaded
+    /// while it lives. It has no safe method. Using the pointer is the caller's `unsafe`: cast it
+    /// to the C type `iid` names and call it under the header's thread rules.
     ///
     /// # Errors
     ///
-    /// "create an instance": [`ErrorKind::NotFound`] when the factory has no such class (`kResultFalse`);
-    /// [`ErrorKind::Unsupported`] when the class does not offer the interface (`kNoInterface`);
-    /// [`ErrorKind::Refused`] (or the kind the plugin's answer names) for any other answer but `kResultOk`;
-    /// [`ErrorKind::Malformed`] when it answers `kResultOk` with a null object.
+    /// The reason starts "create an instance".
+    ///
+    /// - [`ErrorKind::NotFound`] if the factory has no such class (`kResultFalse`).
+    /// - [`ErrorKind::Unsupported`] if the class does not offer the interface (`kNoInterface`).
+    /// - [`ErrorKind::Refused`] (or the kind the plugin's answer names) for any other answer but
+    ///   `kResultOk`.
+    /// - [`ErrorKind::Malformed`] if it answers `kResultOk` with a null object.
+    ///
+    /// # Examples
+    ///
+    /// Asking the test plugin's effect for `IComponent`:
+    ///
+    /// ```
+    /// use tutti_vst3::InterfaceId;
+    /// # use tutti_vst3::Module;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, tutti_vst3_test_plugin::library_path())?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.filter_map(Result::ok).find(|c| c.is_effect()).ok_or("none")?;
+    ///
+    /// let icomponent = InterfaceId::from_inline_uid(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802);
+    /// let object = factory.raw_create_instance(&class.id, &icomponent)?;
+    /// drop(object); // releases the reference
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn raw_create_instance(
         &self,
         class: &ClassId,
@@ -712,8 +844,9 @@ impl<'m> Factory<'m> {
 }
 
 walk_type! {
-    /// The classes of a factory: see [`Factory::class_infos`]. An item the factory refuses is that item's `Err`
-    /// and the walk goes on.
+    /// The classes of a factory: see [`Factory::class_infos`].
+    ///
+    /// An item the factory refuses is that item's `Err` and the walk goes on.
     ClassInfos<'f, 'm> over ClassSource<'f, 'm> => ClassInfo
 }
 

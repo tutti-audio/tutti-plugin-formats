@@ -11,7 +11,7 @@ use super::Plugin;
 use super::states::State;
 
 impl<S: State> Plugin<S> {
-    /// Every count of the plugin in one value: cumulative except [`Counts::parked_objects`]. See [`Counts`].
+    /// Returns what the plugin had refused or lost, in one value. See [`Counts`].
     #[must_use]
     pub fn counts(&self) -> Counts {
         let host_state = &self.inner.host_state;
@@ -30,9 +30,9 @@ impl<S: State> Plugin<S> {
         }
     }
 
-    /// What the plugin raised since the last take, cleared: wait-free, callable from any thread that has the
-    /// plugin (it is `!Send`, so the thread that made it). What the app does for each notice is in the crate
-    /// guide ("Acting on notices").
+    /// Returns what the plugin asked for since the last call, and clears it.
+    ///
+    /// It never waits. What to do with each notice is under [`Notices`].
     ///
     /// # Examples
     ///
@@ -50,17 +50,17 @@ impl<S: State> Plugin<S> {
         self.inner.host_state.notices.take()
     }
 
-    /// The ordered commands the plugin queued, oldest first, each removed from the queue as it is read: read
-    /// these before [`take_edits`](Self::take_edits). The iterator is lazy, as
-    /// [`mpsc::Receiver::try_iter`](std::sync::mpsc::Receiver::try_iter) is: a command not yet read stays queued
-    /// when the iterator is dropped, and one raised while it is read is read by it. A command made while the
-    /// queue was full is counted in [`Counts::host_events_lost`].
+    /// Returns the commands the plugin queued, oldest first, removing each as it is read.
+    ///
+    /// Read these before [`take_edits`](Self::take_edits). The iterator is lazy, as
+    /// [`mpsc::Receiver::try_iter`](std::sync::mpsc::Receiver::try_iter) is: a command not yet read
+    /// stays queued when the iterator is dropped, and one raised while it is read is read by it. A
+    /// command made while the queue was full is counted in [`Counts::host_events_lost`].
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use tutti_vst3::HostEvent;
-    /// use tutti_vst3::{Plugin, State};
+    /// use tutti_vst3::{HostEvent, Plugin, State};
     ///
     /// fn drain<S: State>(plugin: &mut Plugin<S>) {
     ///     for event in plugin.host_events() {
@@ -87,22 +87,24 @@ impl<S: State> Plugin<S> {
         })
     }
 
-    /// The parameters the plugin edited since the last take, with their latest value; intermediate values of
-    /// one id collapse to the last. The host carries each to the plugin's processor as a parameter change.
+    /// Returns the parameters the plugin's editor changed since the last call, each with its latest
+    /// value.
     ///
-    /// Unlike [`host_events`](Self::host_events), which is lazy, this is a snapshot taken by the call and removed
-    /// from the plugin: an edit raised while it is read waits for the next call, and dropping it unread drops
-    /// what is left. It names its type, [`Edits`], because it keeps
-    /// the plugin borrowed.
+    /// Several values of one parameter count as the last one. Send each to the plugin's processor
+    /// as a parameter change of the next block, as [`Notices`] explains.
+    ///
+    /// Unlike [`host_events`](Self::host_events), this takes a snapshot: an edit raised while you
+    /// read it waits for the next call, and dropping the value drops what is left. It returns
+    /// [`Edits`], which keeps the plugin borrowed.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use tutti_vst3::{Plugin, State};
-    /// use tutti_vst3::tutti_units::Normalized;
     /// use tutti_vst3::tutti_param::ParamId;
+    /// use tutti_vst3::tutti_units::Normalized;
     ///
-    /// /// The edits as the `(id, value)` pairs a queue to the audio thread carries.
+    /// /// The edits as `(id, value)` pairs, for a queue to the audio thread.
     /// fn forward<S: State>(plugin: &mut Plugin<S>, queue: &mut Vec<(ParamId, Normalized)>) {
     ///     queue.extend(plugin.take_edits());
     /// }
@@ -126,85 +128,119 @@ impl<S: State> Plugin<S> {
     }
 }
 
-/// The counts of one [`Plugin`], read with [`Plugin::counts`]: each cumulative and never reset, except
-/// [`parked_objects`](Self::parked_objects).
+/// What one plugin refused or lost, read with [`Plugin::counts`].
 ///
-/// A count of items the binding refused or lost is a [`Losses`]; every other count is a `u64`.
+/// Everything the binding refuses, drops or survives is counted here, never lost without a trace
+/// and never a panic. Each count adds up over the plugin's life and is never reset by a read,
+/// except [`parked_objects`](Self::parked_objects). A count of items lost is a [`Losses`] (its
+/// `lost` field is what a full queue dropped, `refused` what the binding declined). Every other
+/// count is a `u64`.
 ///
-/// Each event is counted once, where it happens. What happened on a realtime thread (a plugin's call from
-/// `process`) is in [`ProcessorCounts`], and what happened anywhere else is here, so adding the two
-/// readings never counts a call twice.
+/// Each event is counted once, where it happens. What happened on a realtime thread (a plugin's
+/// call from `process`) is in [`ProcessorCounts`], and everything else is here.
+///
+/// # Objects lent to a plugin
+///
+/// A plugin may keep a pointer to an object it was lent, `addRef` it and keep it, release it once
+/// too often, or call it from any thread long after the call it was lent in. So the binding never
+/// frees an object it lent while the plugin's module lives. The objects are a state stream and its
+/// attribute list, a message and its attribute list, the event and parameter-change lists of a
+/// block, the editor's frame and a context menu.
+///
+/// At the end of its life such an object is *parked*: inert (every call answers a refusal), and
+/// kept. If its reference count is back at the host's own, the next request of its kind takes it
+/// back and uses it again, so these count once per kind (the process
+/// lists once per distinct capacity). If the count is higher, the plugin still
+/// has it, and it is never used again: one is parked for each object the plugin keeps,
+/// so their number is bounded by what the plugin itself keeps. The parked
+/// objects are freed when the plugin's [`Module`] has no user left, after its exit hook has run and
+/// the library is unloaded.
+///
+/// [`parked_objects`](Self::parked_objects) says how many are parked now. A plugin that keeps
+/// objects, or calls them late, makes the number grow, and is worth quarantining. A use after the
+/// plugin's end reaches a live, inert object, never freed memory. The count is evidence, not proof:
+/// a stray `release` that cancelled a real reference makes a kept object look free, and that stays
+/// memory-safe, because the object is only used again, never freed. The objects that live as long
+/// as the plugin (the host context, the component handler, the connection proxies) are ordinary
+/// counted objects. A plugin that releases one more than it took frees the host's own reference,
+/// which is an accepted risk of VST 3's COM model.
 ///
 /// [`ProcessorCounts`]: super::audio::ProcessorCounts
+/// [`Module`]: crate::module::Module
+///
+/// Read the counts between blocks, off the audio thread.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counts {
-    /// Host callbacks refused for the thread they came from, made off the realtime threads (those are
-    /// [`ProcessorCounts::wrong_thread_calls`]). A plugin that makes such a call has a bug (the header marks
-    /// each callback's thread): nothing was acted on.
+    /// Host callbacks refused for the thread they came from, off the realtime threads.
+    ///
+    /// A plugin that makes such a call has a bug, since the header marks each callback's thread.
+    /// Nothing was acted on. Calls from realtime threads are in
+    /// [`ProcessorCounts::wrong_thread_calls`].
     ///
     /// [`ProcessorCounts::wrong_thread_calls`]: super::audio::ProcessorCounts::wrong_thread_calls
     pub wrong_thread_calls: u64,
-    /// Host callbacks that panicked (in app code the callback ran) off the realtime threads (those are
-    /// [`ProcessorCounts::panics`]). The panic never reached C.
+    /// Host callbacks that panicked, off the realtime threads: a bug in your `notify`,
+    /// [`HostGui`](crate::HostGui) or [`HostContextMenu`](crate::HostContextMenu). The panic never
+    /// reached C.
+    ///
+    /// Panics on realtime threads are in [`ProcessorCounts::panics`].
     ///
     /// [`ProcessorCounts::panics`]: super::audio::ProcessorCounts::panics
     pub panics: u64,
-    /// Calls refused because the app held the state they need, or because they were re-entrant: the call
-    /// answered the interface's refusal.
+    /// Calls refused because your app was using the state they need, or because they called back
+    /// in.
+    ///
+    /// The call answered the interface's refusal. A plugin called back from inside one of your
+    /// calls, or a host trait was running.
     pub busy_calls: u64,
-    /// The commands the queue could not take: an end ([`EndEdit`](crate::HostEvent::EndEdit),
-    /// [`FinishGroupEdit`](crate::HostEvent::FinishGroupEdit), [`ProgressFinish`](crate::HostEvent::ProgressFinish))
-    /// is lost only with its start. Context menus have a count of their own
-    /// ([`menus_lost`](Self::menus_lost)).
+    /// Commands the queue could not take: you read too rarely, or
+    /// [`command_capacity`](crate::Host::command_capacity) is too small.
+    ///
+    /// An end ([`EndEdit`](crate::HostEvent::EndEdit),
+    /// [`FinishGroupEdit`](crate::HostEvent::FinishGroupEdit),
+    /// [`ProgressFinish`](crate::HostEvent::ProgressFinish)) is lost only with its start. Context
+    /// menus have a count of their own ([`menus_lost`](Self::menus_lost)).
     pub host_events_lost: Losses,
-    /// The context menus and menu items refused at the caps ([`MAX_MENUS`](crate::MAX_MENUS)
-    /// and [`MAX_ITEMS`](crate::MAX_ITEMS)), and the host's items cut to the cap.
+    /// Context menus and menu items refused at the caps ([`MAX_MENUS`](crate::MAX_MENUS) and
+    /// [`MAX_ITEMS`](crate::MAX_ITEMS)), and your own items cut to the cap.
     pub menus_lost: Losses,
-    /// The edits the carrier could not take, or the plugin sent out of range. A `performEdit` the controller
-    /// sends while the app's own `set_value` is running (the controller echoing it) is not an edit and is not counted.
+    /// Edits that found no room, or that the plugin sent out of range: an unknown parameter id past
+    /// the spare slots ([`edit_capacity`](crate::Host::edit_capacity)), or a bad value.
+    ///
+    /// A `performEdit` that the controller sends while your own `set_value` runs (the controller
+    /// echoing it) is not an edit and is not counted.
     pub edits_lost: Losses,
-    /// The sizes an editor asked for off the main thread ([`Notices::view_resize`](Notices::view_resize))
-    /// that were dropped because the cell was held at that moment: the carrier never waits. Those made on a
-    /// realtime thread are [`ProcessorCounts::view_resizes_lost`].
+    /// Editor sizes asked for off the main thread and dropped, because the place to keep them was
+    /// in use at that moment ([`Notices::view_resize`](crate::Notices::view_resize)).
+    ///
+    /// Those made on a realtime thread are [`ProcessorCounts::view_resizes_lost`].
     ///
     /// [`ProcessorCounts::view_resizes_lost`]: super::audio::ProcessorCounts::view_resizes_lost
     pub view_resizes_lost: Losses,
-    /// The data-exchange calls the binding declined though they were well formed (`refused`): an `openQueue`
-    /// or `closeQueue` while the plugin is active, one over the host's
+    /// Well-formed data-exchange calls the binding declined.
+    ///
+    /// That is: a queue opened or closed while the plugin is active, one over the host's
     /// [limit](crate::DataExchangeLimit), one the plugin's controller cannot receive, and a
-    /// `closeQueue` of a queue from inside its own receiver's delivery (answered `kResultFalse`: the delivery
-    /// is on the stack, and closing under it would wait for itself). See
-    /// [Data exchange](#data-exchange).
+    /// `closeQueue` from inside that queue's own receiver (answered `kResultFalse`, since closing
+    /// under the delivery would wait for itself). See
+    /// [`DataExchangeLimit`](crate::DataExchangeLimit).
     pub data_requests_lost: Losses,
-    /// The times the plugin asked for a block (`lockBlock`) and every block of its queue was taken.
+    /// Times the plugin asked for a block (`lockBlock`) and every block of its queue was taken:
+    /// your receiver is slower than the processor.
     pub data_blocks_lost: Losses,
-    /// The data-exchange calls that broke the header: a queue size or count of 0 or above the caps, a
-    /// misaligned or null argument, an unknown queue or block, a block freed twice. (A call from the wrong
-    /// thread is counted in [`wrong_thread_calls`](Self::wrong_thread_calls).)
+    /// Data-exchange calls that broke the header, such as a size of 0 or above the caps, a null or
+    /// misaligned argument, an unknown queue or block, or a block freed twice.
+    ///
+    /// A call from the wrong thread is in [`wrong_thread_calls`](Self::wrong_thread_calls).
     pub malformed_data_calls: u64,
-    /// **Not cumulative**: the objects lent to this plugin that are parked now (a state stream or its
-    /// attribute list, a message, or the event and parameter-change lists of a block).
-    ///
-    /// A plugin may call an object it is lent from any thread, keep its pointer, or `addRef` it and keep it.
-    /// Nothing lent to a plugin is freed while its module lives: at the end of its life the object is parked,
-    /// inert (every call answers a refusal), and then
-    /// - if the count is at the host's own (the plugin never touched it, or its references look balanced) the
-    ///   next request of its kind takes it back and arms it again, so such objects count once per kind (the
-    ///   block's lists, one set per distinct capacity). The count is evidence, not proof: a stray `release`
-    ///   that cancelled a real reference makes a held object look balanced, and that stays memory-safe,
-    ///   because the object is never freed, only armed again;
-    /// - if the count is above it (the plugin still holds the object) it is never reused: one is parked per
-    ///   object the plugin keeps, so what this adds up to is bounded by what the plugin itself keeps.
-    ///
-    /// The parked objects are freed when the plugin's [`Module`] has no holder left, after its exit hook has
-    /// run and the library is unloaded.
-    ///
-    /// [`Module`]: crate::module::Module
+    /// **Not cumulative**: the objects lent to this plugin that are parked now. See
+    /// [Objects lent to a plugin](Self#objects-lent-to-a-plugin).
     pub parked_objects: u64,
 }
 
-/// The edited parameters: `(id, latest value)`.
+/// The parameters a plugin's editor changed, as `(id, value)` pairs, from
+/// [`Plugin::take_edits`].
 #[derive(Clone)]
 pub struct Edits<'a> {
     items: std::vec::IntoIter<(u32, f64)>,

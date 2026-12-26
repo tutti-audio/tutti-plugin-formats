@@ -31,10 +31,10 @@ pub(crate) enum Item {
     Binary(Vec<u8>),
 }
 
-/// How an object that carries no instance state of its own runs a plugin's call: under the panic guard, and
-/// refused (answering the refusal, never locking or allocating) on a realtime thread. It is the instance's own
-/// guard and thread counters when the object came from an instance's context, and a process-wide guard when
-/// it came from the factory's.
+/// How an object that carries no instance state of its own runs a plugin's call: under the panic
+/// guard, and refused (answering the refusal, never locking or allocating) on a realtime thread. It
+/// is the instance's own guard and thread counters when the object came from an instance's context,
+/// and a process-wide guard when it came from the factory's.
 #[derive(Clone, Default)]
 pub(crate) struct Own {
     host_state: Option<Arc<HostState>>,
@@ -85,12 +85,13 @@ impl Own {
     }
 }
 
-/// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it `Sync`.
+/// `IAttributeList`: a keyed bag of values. Main thread only in practice; its own lock keeps it
+/// `Sync`.
 ///
-/// The pointer `getBinary` gives is into the list's own storage and is valid while the list holds that value
-/// (the header states no other lifetime, and the SDK's own list frees it the same way). A list the plugin holds is
-/// never replaced (it is parked as kept), and one it let go is replaced only when the next list is built, so a
-/// plugin that holds the pointer holds the list.
+/// The pointer `getBinary` gives is into the list's own storage and is valid while the list holds
+/// that value (the header states no other lifetime, and the SDK's own list frees it the same way).
+/// A list the plugin holds is never replaced (it is parked as kept), and one it let go is replaced
+/// only when the next list is built, so a plugin that holds the pointer holds the list.
 pub(crate) struct Attributes {
     map: Mutex<HashMap<CString, Item>>,
     own: Own,
@@ -294,8 +295,8 @@ pub(crate) struct Message {
     own: Own,
 }
 
-/// The attribute list a message owns: counted for a message a plugin made (it owns that message and may keep
-/// the list), pinned for the app's own message (lent for one call).
+/// The attribute list a message owns: counted for a message a plugin made (it owns that message and
+/// may keep the list), pinned for the app's own message (lent for one call).
 enum Held {
     Counted(ComWrapper<Attributes>),
     Pinned(PinnedWrapper<Attributes>),
@@ -336,10 +337,11 @@ impl Message {
     }
 }
 
-/// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules for an object
-/// it was lent never touches its count; one that does (`addRef`, `queryInterface`, a stray `release`) may
-/// hold it. Either way it is parked, inert, in the plugin's lot (see `crate::parking`), never freed while the
-/// module lives; the next message takes it back when the count is at the owner's.
+/// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules
+/// for an object it was lent never touches its count; one that does (`addRef`, `queryInterface`, a
+/// stray `release`) may hold it. Either way it is parked, inert, in the plugin's lot (see
+/// `crate::parking`), never freed while the module lives; the next message takes it back when the
+/// count is at the owner's.
 pub(crate) struct LentMessage {
     object: Option<PinnedWrapper<Message>>,
     ended: Arc<AtomicBool>,
@@ -405,7 +407,8 @@ impl Drop for LentMessage {
     }
 }
 
-/// An attribute list the app lends to a plugin for one call (the channel context). The same rules as
+/// An attribute list the app lends to a plugin for one call (the channel context). The same rules
+/// as
 /// [`LentMessage`]: it is parked, inert, in the plugin's lot, never freed while the module lives, and taken back
 /// by the next list when the plugin's references look balanced.
 pub(crate) struct LentList {
@@ -491,7 +494,8 @@ impl IMessageTrait for Message {
     }
 }
 
-/// Answers `IHostApplication::createInstance` for a message or an attribute list; `false` for any other.
+/// Answers `IHostApplication::createInstance` for a message or an attribute list; `false` for any
+/// other.
 ///
 /// # Safety
 ///

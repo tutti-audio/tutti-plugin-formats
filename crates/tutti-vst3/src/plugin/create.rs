@@ -33,8 +33,8 @@ fn creating(kind: ErrorKind, reason: &'static str) -> Error {
     Error::new(Call::CreatePlugin, kind, reason)
 }
 
-/// Reads the plugin's parameter ids from `controller`; sorted and without repeats. An item that is not a
-/// usable parameter is left out.
+/// Reads the plugin's parameter ids from `controller`; sorted and without repeats. An item that is
+/// not a usable parameter is left out.
 pub(super) fn read_param_ids(controller: &ComPtr<IEditController>) -> Result<Vec<u32>, Error> {
     // SAFETY: a plain query.
     let count = unsafe { controller.getParameterCount() };
@@ -308,10 +308,12 @@ impl Inner {
         Ok(())
     }
 
-    /// Gives the controller the component's state, so that its parameters are the component's from the start, as
-    /// the SDK's own wrapper does (`basewrapper.cpp`). As there, a side that refuses is no failure of the creation.
+    /// Gives the controller the component's state, so that its parameters are the component's from
+    /// the start, as the SDK's own wrapper does (`basewrapper.cpp`). As there, a side that refuses
+    /// is no failure of the creation.
     ///
-    /// These calls do not count as a use of the plugin: no companion API forbids them before its bind.
+    /// These calls do not count as a use of the plugin: no companion API forbids them before its
+    /// bind.
     fn tell_component_state(
         &self,
         component: &ComPtr<IComponent>,
@@ -330,7 +332,8 @@ impl Inner {
         unsafe { controller.setComponentState(stream.as_ptr()) };
     }
 
-    /// The SDK's `connectComponents`: each side behind a proxy, the destination stored before `connect`.
+    /// The SDK's `connectComponents`: each side behind a proxy, the destination stored before
+    /// `connect`.
     fn connect(
         &mut self,
         component: &ComPtr<IComponent>,

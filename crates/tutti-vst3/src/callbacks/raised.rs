@@ -43,16 +43,17 @@ fn side(event: &HostEvent) -> Side {
 #[derive(Clone, Copy)]
 struct Edited {
     value: f64,
-    /// The take gives it once [`Raised::reads`] has reached this. An edit from another thread of the plugin's waits
-    /// for one more read, so the commands before it can have been read.
+    /// The take gives it once [`Raised::reads`] has reached this. An edit from another thread of
+    /// the plugin's waits for one more read, so the commands before it can have been read.
     after: u64,
 }
 
-/// The commands and edits a plugin gave the component handler, from any thread, until they are taken.
+/// The commands and edits a plugin gave the component handler, from any thread, until they are
+/// taken.
 pub(crate) struct Raised {
     commands: VecDeque<HostEvent>,
-    /// The commands the queue takes: a command past it is lost (`0` loses every one), but for the end of a span whose
-    /// start it took.
+    /// The commands the queue takes: a command past it is lost (`0` loses every one), but for the
+    /// end of a span whose start it took.
     command_limit: usize,
     /// The spans started and not ended, and whether the queue took the start.
     open: HashMap<Span, bool>,
@@ -60,14 +61,16 @@ pub(crate) struct Raised {
     edit_ids: Vec<u32>,
     edit_values: Vec<Option<Edited>>,
     edit_limit: usize,
-    /// The ids whose slot holds a value, each once: what a take visits. It has room for `edit_limit` of them.
+    /// The ids whose slot holds a value, each once: what a take visits. It has room for
+    /// `edit_limit` of them.
     edited: Vec<u32>,
     /// How often the app has read commands or edits.
     reads: u64,
 }
 
 impl Raised {
-    /// Room for `commands`, and for the edits of `slack` parameters until [`reset_edit_ids`](Self::reset_edit_ids).
+    /// Room for `commands`, and for the edits of `slack` parameters until
+    /// [`reset_edit_ids`](Self::reset_edit_ids).
     pub(super) fn new(commands: usize, slack: usize) -> Self {
         Self {
             commands: VecDeque::with_capacity(commands),
@@ -102,8 +105,8 @@ impl Raised {
             .set_queued(!self.commands.is_empty() || !self.edited.is_empty());
     }
 
-    /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past the limit when the
-    /// queue took the start, lost when it lost it.
+    /// Queues `event`, or counts it lost. The end of a span goes the way of its start: taken past
+    /// the limit when the queue took the start, lost when it lost it.
     pub(super) fn push(&mut self, host_state: &HostState, event: HostEvent) {
         let room = self.commands.len() < self.command_limit;
         let takes = match side(&event) {
@@ -123,7 +126,8 @@ impl Raised {
         }
     }
 
-    /// Records an edit of `id`; `false`, counted, for a value out of range or an id the carrier has no slot for.
+    /// Records an edit of `id`; `false`, counted, for a value out of range or an id the carrier has
+    /// no slot for.
     pub(super) fn edit(&mut self, host_state: &HostState, id: u32, value: f64) -> bool {
         let in_range = (0.0..=1.0).contains(&value);
         let edited = Some(Edited {
@@ -163,8 +167,8 @@ impl Raised {
         command
     }
 
-    /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait for the commands
-    /// before them, which the next [`pop_command`](Self::pop_command) gives.
+    /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait
+    /// for the commands before them, which the next [`pop_command`](Self::pop_command) gives.
     pub(crate) fn take_edits(&mut self, host_state: &HostState) -> Vec<(u32, f64)> {
         let mut out = Vec::with_capacity(self.edited.len());
         self.edited.sort_unstable();

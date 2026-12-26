@@ -8,7 +8,7 @@ use crate::error::{Call, Error, ErrorKind};
 use crate::plugin::{Main, Parts};
 use crate::tresult::only_ok;
 
-/// Whether the plugin can be prefetched now (`PrefetchableSupport`).
+/// Whether a plugin can process audio ahead of time now (`PrefetchableSupport`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -21,11 +21,47 @@ pub enum Prefetchable {
     NotYet,
 }
 
-/// The prefetch support of the plugin (`IPrefetchableSupport`): the view
-/// [`Plugin::prefetchable`](crate::Plugin::prefetchable) gives.
+/// Whether a host may process this plugin ahead of time, to save processor power at playback.
 ///
-/// The call is `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, and the view is
-/// `!Send`.
+/// A host that renders tracks ahead (*prefetch*) must not do so with a plugin that says no. Ask
+/// with [`Plugin::prefetchable`](crate::Plugin::prefetchable), which returns `None` for a plugin
+/// that says nothing.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::Prefetchable;
+/// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+/// # use tutti_vst3::{Host, Module};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let path = tutti_vst3_test_plugin::library_path();
+/// # // The test plugin offers its optional interfaces only when a test asks for them.
+/// # // SAFETY: the library is the test plugin of this workspace.
+/// # let library = unsafe { libloading::Library::new(&path)? };
+/// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+/// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+/// # set(tutti_vst3_test_plugin::extras::extra_ext::PREFETCHABLE);
+/// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+/// # let module = Module::open(main, path)?;
+/// # let factory = module.factory(main);
+/// # let class = factory.class_infos()?.next().ok_or("no class")??;
+/// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+/// // `plugin` came from `Factory::create_plugin`.
+/// let support = plugin.prefetchable().ok_or("no answer")?;
+/// assert_eq!(support.get()?, Prefetchable::Yes);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Prefetch is the `kPrefetch` process mode. A plugin whose answer changes says so with
+/// [`RestartFlags::PREFETCHABLE_SUPPORT_CHANGED`](crate::RestartFlags::PREFETCHABLE_SUPPORT_CHANGED):
+/// ask again then.
+///
+/// # Specification
+///
+/// `IPrefetchableSupport` (`ivstprefetchablesupport.h`). The call is
+/// `[UI-thread & (Initialized | Connected | Setup Done | Activated | Processing)]`, and the view is
+/// `!Send`. Every state of the plugin offers it.
 pub struct PluginPrefetchable<'a, C> {
     component: ComPtr<IPrefetchableSupport>,
     _parts: PhantomData<Parts<'a>>,
@@ -49,13 +85,17 @@ impl<'a, C: Main> PluginPrefetchable<'a, C> {
         })
     }
 
-    /// Whether the plugin can be prefetched now (`getPrefetchableSupport`).
+    /// Returns whether the plugin can be prefetched now (`getPrefetchableSupport`).
     ///
     /// # Errors
     ///
-    /// The kind the plugin's `tresult` names ([`ErrorKind::Refused`] for `kResultFalse`) when it answers other
-    /// than `kResultOk`; [`ErrorKind::Malformed`] for a value above `kIsNotYetPrefetchable`. Every error is
-    /// "read the prefetch support".
+    /// "read the prefetch support":
+    ///
+    /// - the kind the plugin's `tresult` names when it does not answer `kResultOk`
+    ///   ([`ErrorKind::Refused`] for `kResultFalse`);
+    /// - [`ErrorKind::Malformed`]: a value above `kIsNotYetPrefetchable`.
+    ///
+    /// See [`PluginPrefetchable`] for an example.
     pub fn get(&self) -> Result<Prefetchable, Error> {
         let mut raw = 0;
         // SAFETY: `[UI-thread & ...]`; `raw` is the plugin's out-parameter.

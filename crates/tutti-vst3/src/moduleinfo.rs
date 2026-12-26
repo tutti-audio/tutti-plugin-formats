@@ -20,17 +20,133 @@ use crate::module_info_path;
 use crate::stream::read_all;
 use reader::{Member, Node, Number, Value};
 
-/// What a `moduleinfo.json` holds (`ModuleInfo` of `moduleinfo.h`).
+/// The list of what is in a plugin file, read without loading the plugin (`moduleinfo.json`).
+///
+/// A host that scans many plugins can show their names and kinds without running any of their code.
+/// The file is `Contents/Resources/moduleinfo.json` in the plugin's bundle
+/// ([`module_info_path`]). Reading the file is the app's; parse its text
+/// with [`str::parse`].
+///
+/// A plugin with no such file has to be loaded ([`Module::open`](crate::Module::open)) to learn its
+/// classes.
 ///
 /// # Examples
 ///
 /// ```
-/// use tutti_vst3::FactoryInfo;
-/// use tutti_vst3::ModuleInfo;
+/// use tutti_vst3::{InfoSource, ModuleInfo, ModuleInfoError};
 ///
-/// let info = ModuleInfo::new("Synth", "1.0.0", FactoryInfo::new("Acme", "", "", Default::default()));
-/// assert!(info.classes.is_empty());
+/// let text = r#"{
+///   "Name": "Synth",
+///   "Version": "1.0.0",
+///   "Factory Info": {
+///     "Vendor": "Acme", "URL": "https://acme.example", "E-Mail": "info@acme.example",
+///     "Flags": { "Unicode": true },
+///   },
+///   "Classes": [{
+///     "CID": "E831FF31F2D54301928EBBEE25697802",
+///     "Category": "Audio Module Class",
+///     "Name": "Synth",
+///     "Vendor": "Acme",
+///     "Version": "1.0.0",
+///     "SDKVersion": "VST 3.8.0",
+///     "Sub Categories": ["Instrument", "Synth"],
+///     "Class Flags": 1,
+///     "Cardinality": 2147483647,
+///   }],
+/// }"#;
+/// let info: ModuleInfo = text.parse()?;
+/// assert_eq!(info.name, "Synth");
+/// let class = &info.classes[0].class;
+/// assert_eq!(class.name, "Synth");
+/// assert_eq!(class.source, InfoSource::ModuleInfo);
+/// assert!(class.sub_categories().eq(["Instrument", "Synth"]));
+/// # Ok::<(), ModuleInfoError>(())
 /// ```
+///
+/// # What is in the record
+///
+/// The same facts as the plugin's factory, plus the class snapshots and an optional list of
+/// compatible classes. A [`ModuleClass::class`] is a [`ClassInfo`] with
+/// [`InfoSource::ModuleInfo`]: the record that
+/// [`Factory::class_infos`](crate::Factory::class_infos) gives, without loading the module.
+///
+/// A file that is not valid is a [`ModuleInfoError`] that names the first fault, its key and its
+/// line and column. For a module you have open,
+/// [`Module::compatibility`](crate::Module::compatibility) reads the file itself.
+///
+/// # What the reader accepts
+///
+/// The file is JSON5, and the reader accepts what the SDK's own reader accepts (`json.h:129-138`):
+/// trailing commas, comments, unquoted keys, single-quoted strings, hexadecimal numbers, `Infinity`
+/// and `NaN`, and a raw line break inside a string. The records are read as the SDK parser reads
+/// them (`moduleinfoparser.cpp`):
+///
+/// - the top level needs `Name`, `Version`, `Factory Info` and `Classes`; `Compatibility` is
+///   optional; any other key is an error;
+/// - `Factory Info` needs `Vendor`, `URL`, `E-Mail` and `Flags` and ignores any other key; `Flags`
+///   is an object of booleans named `Classes Discardable`, `Component Non Discardable` and
+///   `Unicode`, and any other name is an error;
+/// - a class needs `CID`, `Category`, `Name`, `Vendor`, `Version`, `SDKVersion`, `Class Flags` (an
+///   unsigned integer) and `Cardinality` (a signed one); `Sub Categories` and `Snapshots` are
+///   optional; any other key is an error;
+/// - a snapshot has a non-empty `Path` and a non-zero `Scale Factor` (1 when absent); any other key
+///   is an error;
+/// - a `Compatibility` entry needs a `New` class id and a non-empty `Old` list and ignores any
+///   other key;
+/// - in the top level, `Factory Info` and a class, a key the record reads may appear once: a repeat
+///   is an error. A snapshot or a `Compatibility` entry that repeats a key is read, not refused
+///   (the last `Path`, `Scale Factor` or `New` counts, and the `Old` lists add up); a name in
+///   `Flags` may repeat and a flag set once stays set; a key `Factory Info` ignores may repeat.
+///
+/// # Where the binding differs from the SDK
+///
+/// The binding reads a record into types and takes the SDK's reading wherever a type can hold it.
+/// Where the type cannot, or the SDK's reading is a quirk of its own reader, it differs:
+///
+/// - **Integers.** `Class Flags` and `Cardinality` are read as the SDK reads them:
+///   `std::from_chars` on the number's text (`jsoncxx.h`, `Number::getInteger`), which stops at the
+///   first character that is not a digit. So `1.0`, `1.5` and `1e2` read as 1, hexadecimal `0x10`
+///   reads as 0, and `+3`, `.5`, `Infinity` and `NaN` are errors ([`ModuleInfoErrorKind::Range`]).
+///   The JSON5 reader itself accepts all of them as numbers, as the SDK's does; only the integer
+///   reading is the SDK's.
+/// - **Class ids** that are not 32 hexadecimal characters are an error
+///   ([`ModuleInfoErrorKind::InvalidClassId`]): the SDK keeps the text, a
+///   [`ClassId`] cannot.
+/// - **A negative `Cardinality`** is an error: [`Cardinality`] has no negative.
+/// - **`Scale Factor`** is a [`ScaleFactor`]: finite and above zero. The SDK accepts a negative
+///   one, which a [`ScaleFactor`] cannot hold: that snapshot is skipped and counted in
+///   [`ModuleClass::skipped_snapshots`], and the rest of the file is read. Zero, a missing path,
+///   `NaN` and an infinity stay refusals (the SDK refuses zero and a missing path, and `stod` fails
+///   on `1e999`, as here).
+/// - **A `Factory Info` that is not an object** is a type error; the SDK reports its keys as
+///   missing.
+/// - **Reader.** A lone `/`, an empty unquoted key and an unterminated `/*` comment are errors
+///   here, and the SDK reads them; nesting deeper than 64 is an error here, and the SDK recurses
+///   without a bound.
+/// - **Vendor.** A class whose `Vendor` is empty has the factory's, as for the classes of a loaded
+///   factory, so the record no longer says what the file says there.
+///
+/// The SDK's writer does not escape strings (`moduleinfocreator.cpp`, `JSON5Writer::string`): a
+/// name with a `"` or a `\` produces a file the SDK's reader refuses, and so does this one.
+///
+/// # The file is untrusted
+///
+/// A plugin's bundle may be wrong or hostile. Limit how much you read (16 MiB is far above any real
+/// file): the parser does not limit the text, and keeps the whole tree in memory. Nesting is
+/// limited to 64 levels: deeper text is a [`ModuleInfoErrorKind::Syntax`] error.
+/// [`Module::compatibility`](crate::Module::compatibility) reads at most
+/// [`MAX_BLOB_LEN`] bytes.
+///
+/// A [`Snapshot::path`] is text from the file. It may hold `..` or an absolute path: join and check
+/// it before you open it.
+///
+/// # Features
+///
+/// Only with the `moduleinfo` cargo feature.
+///
+/// # Specification
+///
+/// `ModuleInfo` of `moduleinfo.h`, read as `moduleinfoparser.cpp` reads it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -48,7 +164,17 @@ pub struct ModuleInfo {
 }
 
 impl ModuleInfo {
-    /// A module with no classes and no compatibility entries.
+    /// Creates a module with no classes and no compatibility entries.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{FactoryInfo, ModuleInfo};
+    ///
+    /// let factory = FactoryInfo::new("Acme", "", "", Default::default());
+    /// let info = ModuleInfo::new("Synth", "1.0.0", factory);
+    /// assert!(info.classes.is_empty());
+    /// ```
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -65,7 +191,7 @@ impl ModuleInfo {
     }
 }
 
-/// A class of a `moduleinfo.json`: the class as the factory would report it, and its snapshots.
+/// One class of a `moduleinfo.json`: what the factory would say of it, and its pictures.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -74,13 +200,34 @@ pub struct ModuleClass {
     pub class: ClassInfo,
     /// The class's snapshot images (`Snapshots`); empty when the key is absent.
     pub snapshots: Vec<Snapshot>,
-    /// How many snapshots of the class were left out: the SDK accepts a negative `Scale Factor`, which a
-    /// [`ScaleFactor`] cannot hold.
+    /// How many snapshots of the class were left out: the SDK accepts a negative `Scale Factor`,
+    /// which a [`ScaleFactor`] cannot hold.
     pub skipped_snapshots: usize,
 }
 
 impl ModuleClass {
-    /// A class without snapshots.
+    /// Creates a class without snapshots.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::{ModuleClass, ModuleInfo, ModuleInfoError};
+    ///
+    /// # let text = r#"{
+    /// #   "Name": "Synth", "Version": "1.0.0",
+    /// #   "Factory Info": { "Vendor": "Acme", "URL": "", "E-Mail": "", "Flags": {} },
+    /// #   "Classes": [{
+    /// #     "CID": "E831FF31F2D54301928EBBEE25697802", "Category": "Audio Module Class",
+    /// #     "Name": "Synth", "Vendor": "", "Version": "1.0.0", "SDKVersion": "VST 3.8.0",
+    /// #     "Class Flags": 1, "Cardinality": 2147483647,
+    /// #   }],
+    /// # }"#;
+    /// # let class = text.parse::<ModuleInfo>()?.classes.remove(0).class;
+    /// // `class` is a `ClassInfo`.
+    /// let listed = ModuleClass::new(class);
+    /// assert!(listed.snapshots.is_empty());
+    /// # Ok::<(), ModuleInfoError>(())
+    /// ```
     #[must_use]
     pub fn new(class: ClassInfo) -> ModuleClass {
         ModuleClass {
@@ -91,7 +238,7 @@ impl ModuleClass {
     }
 }
 
-/// The scale factor of a snapshot image: a finite number above zero.
+/// The screen scale a snapshot image is made for: a finite number above zero.
 ///
 /// # Examples
 ///
@@ -107,20 +254,33 @@ impl ModuleClass {
 #[unit(Serde(feature = "serde"))]
 pub struct ScaleFactor(f64);
 
-/// A snapshot image of a class (`Snapshots` of a class).
+/// A picture of a plugin's window, to show in a plugin list without opening it.
+///
+/// It is one entry of a class's `Snapshots`.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{ScaleFactor, Snapshot};
+///
+/// let sharp = Snapshot::new(ScaleFactor::new(2.0).unwrap(), "Snapshots/synth_snapshot_2.0x.png");
+/// assert_eq!(sharp.scale_factor.get(), 2.0);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Snapshot {
     /// The image's scale factor: 1 for `<uid>_snapshot.png`, 2 for `<uid>_snapshot_2.0x.png`.
     pub scale_factor: ScaleFactor,
-    /// The image's path, relative to the bundle, **as the file wrote it**: it may hold `..` or be absolute,
-    /// so join it to the bundle and check the result before opening it.
+    /// The image's path, relative to the bundle, **as the file wrote it**: it may hold `..` or be
+    /// absolute, so join it to the bundle and check the result before opening it.
     pub path: String,
 }
 
 impl Snapshot {
-    /// A snapshot image.
+    /// Creates a snapshot image.
+    ///
+    /// See [`Snapshot`] for an example.
     #[must_use]
     pub fn new(scale_factor: ScaleFactor, path: impl Into<String>) -> Snapshot {
         Snapshot {
@@ -130,9 +290,30 @@ impl Snapshot {
     }
 }
 
-/// A class that stands in for older ones (`IPluginCompatibility`, `iplugincompatibility.h`): a project that
-/// holds one of the old classes can be opened with the new one. [`Module::compatibility`](crate::Module::compatibility)
-/// gives those of a module.
+/// A plugin that takes the place of older ones (`IPluginCompatibility`,
+/// `iplugincompatibility.h`).
+///
+/// A project that uses one of the old classes can then be opened with the new one.
+/// [`Module::compatibility`](crate::Module::compatibility) gives those of a module.
+///
+/// [`Module::compatibility`](crate::Module::compatibility) gives these entries, from the module's
+/// `moduleinfo.json` or else from its [`PluginCompatibility`] class. A
+/// host that finds the file ignores the class (the header says so). Applying the entries is the
+/// app's.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{ClassId, Compatibility};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let new: ClassId = "E831FF31F2D54301928EBBEE25697802".parse()?;
+/// let old: ClassId = "000102030405060708090A0B0C0D0E0F".parse()?;
+/// let entry = Compatibility::new(new, vec![old]);
+/// assert!(entry.old_ids.contains(&old));
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -144,14 +325,16 @@ pub struct Compatibility {
 }
 
 impl Compatibility {
-    /// A class and the older ones it replaces.
+    /// Creates the entry: a class and the older ones it replaces.
+    ///
+    /// See [`Compatibility`] for an example.
     #[must_use]
     pub fn new(new_id: ClassId, old_ids: Vec<ClassId>) -> Compatibility {
         Compatibility { new_id, old_ids }
     }
 }
 
-/// What went wrong in a `moduleinfo.json`, by kind.
+/// What kind of fault a `moduleinfo.json` has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ModuleInfoErrorKind {
@@ -175,11 +358,23 @@ pub enum ModuleInfoErrorKind {
 
 /// A `moduleinfo.json` that is not valid: what is wrong, and where in the text.
 ///
-/// `Display` is the message and the position, `line 3, column 5`. The error is a plain value: it holds no
-/// source and no handle. It is the parser's own error, as `serde_json::Error` is the JSON reader's: it carries
-/// a position the crate's [`Error`](crate::Error) has no room for, and its kinds are those of a text, not of a
-/// plugin call. `From<ModuleInfoError> for crate::Error` gives the crate's error ([`ErrorKind::Malformed`](crate::ErrorKind::Malformed) of
-/// "read the module info") with this one as its source.
+/// `Display` is the message and the position, `line 3, column 5`. The error is a plain value: it
+/// has no source and no handle.
+///
+/// It is the parser's own error, as `serde_json::Error` is the JSON reader's. It has a position
+/// that the crate's [`Error`] has no room for. `From` turns it into that error
+/// ([`ErrorKind::Malformed`], "read the module info"), with this one
+/// as its source.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_vst3::{ErrorKind, ModuleInfo, ModuleInfoErrorKind};
+///
+/// let error = "[]".parse::<ModuleInfo>().unwrap_err();
+/// assert_eq!(error.kind(), ModuleInfoErrorKind::Type);
+/// assert_eq!(tutti_vst3::Error::from(error).kind(), ErrorKind::Malformed);
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ModuleInfoError {
@@ -192,37 +387,37 @@ pub struct ModuleInfoError {
 }
 
 impl ModuleInfoError {
-    /// What kind of fault it is.
+    /// Returns what kind of fault it is.
     #[must_use]
     pub fn kind(&self) -> ModuleInfoErrorKind {
         self.kind
     }
 
-    /// The fixed description of the fault: the name `reason` of [`Error::reason`](crate::Error::reason).
+    /// Returns the fixed description of the fault, as [`Error::reason`](crate::Error::reason) does.
     #[must_use]
     pub fn reason(&self) -> &'static str {
         self.message
     }
 
-    /// The key the fault is about, when it is about one.
+    /// Returns the key the fault is about, when it is about one.
     #[must_use]
     pub fn key(&self) -> Option<&str> {
         self.key.as_deref()
     }
 
-    /// The byte offset into the text where the fault is.
+    /// Returns the byte offset into the text where the fault is.
     #[must_use]
     pub fn offset(&self) -> usize {
         self.offset
     }
 
-    /// The line of the fault, counted from 1.
+    /// Returns the line of the fault, counted from 1.
     #[must_use]
     pub fn line(&self) -> usize {
         self.line
     }
 
-    /// The column of the fault in characters, counted from 1.
+    /// Returns the column of the fault in characters, counted from 1.
     #[must_use]
     pub fn column(&self) -> usize {
         self.column
@@ -252,22 +447,29 @@ impl From<ModuleInfoError> for crate::Error {
     }
 }
 
-/// Reads the text of a `moduleinfo.json`, by the rules in the module docs.
+/// Reads the text of a `moduleinfo.json`.
+///
+/// The file is JSON5, and the reader takes what the SDK's reader takes: trailing commas, comments,
+/// unquoted or single-quoted keys, hexadecimal numbers and so on. The records are read as the SDK's
+/// parser reads them. Where a type cannot hold what the SDK would take, this differs, as
+/// [`ModuleInfo`](ModuleInfo#where-the-binding-differs-from-the-sdk) lists.
 ///
 /// # Errors
 ///
-/// A [`ModuleInfoError`] naming the first fault and where it is:
+/// A [`ModuleInfoError`] for the first fault, with its position. It is never a panic or a partial
+/// result.
 ///
-/// - [`ModuleInfoErrorKind::Syntax`]: the text is not JSON5 the reader accepts (including nesting past 64 levels).
-/// - [`ModuleInfoErrorKind::Type`]: a value of the wrong type (an object where a string is wanted, a flag that is not a
-///   boolean).
-/// - [`ModuleInfoErrorKind::Range`]: a `Class Flags` or `Cardinality` that is not an integer of its range, a negative
-///   cardinality, or a scale factor that is not finite.
-/// - [`ModuleInfoErrorKind::DuplicateKey`], [`ModuleInfoErrorKind::UnexpectedKey`], [`ModuleInfoErrorKind::MissingKey`] (a snapshot with no
-///   path or a zero scale factor is this too), [`ModuleInfoErrorKind::UnknownFlag`] and [`ModuleInfoErrorKind::InvalidClassId`]:
-///   what their names say.
-///
-/// A fault of a `moduleinfo.json` is never a panic and never a partial result.
+/// - [`ModuleInfoErrorKind::Syntax`]: not JSON5 the reader takes (including nesting past 64
+///   levels).
+/// - [`ModuleInfoErrorKind::Type`]: a value of the wrong type, such as an object where a string is
+///   wanted, or a flag that is not a boolean.
+/// - [`ModuleInfoErrorKind::Range`]: a `Class Flags` or `Cardinality` that is not an integer of its
+///   range, a negative cardinality, or a scale factor that is not finite.
+/// - [`ModuleInfoErrorKind::MissingKey`]: a needed key is absent; also a snapshot with no path or a
+///   zero scale factor.
+/// - [`ModuleInfoErrorKind::DuplicateKey`], [`ModuleInfoErrorKind::UnexpectedKey`],
+///   [`ModuleInfoErrorKind::UnknownFlag`] and [`ModuleInfoErrorKind::InvalidClassId`]: what their
+///   names say.
 ///
 /// # Examples
 ///
@@ -287,8 +489,9 @@ impl FromStr for ModuleInfo {
     }
 }
 
-/// The compatibility entries of a module: those of the `moduleinfo.json` in its bundle, or else those its factory's
-/// compatibility class writes. The host ignores that class where there is a file (`iplugincompatibility.h`).
+/// The compatibility entries of a module: those of the `moduleinfo.json` in its bundle, or else
+/// those its factory's compatibility class writes. The host ignores that class where there is a
+/// file (`iplugincompatibility.h`).
 pub(crate) fn compatibility(
     module: &Module,
     main: MainThreadMarker,
@@ -751,8 +954,8 @@ impl Builder<'_> {
         })
     }
 
-    /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts. `None` for a snapshot the
-    /// SDK accepts and a [`ScaleFactor`] cannot hold: a negative scale factor.
+    /// A snapshot (`:290-318`): a repeated key is not an error, the last one counts. `None` for a
+    /// snapshot the SDK accepts and a [`ScaleFactor`] cannot hold: a negative scale factor.
     fn snapshot(&self, value: &Value) -> Result<Option<Snapshot>, ModuleInfoError> {
         let members = self.object(value, "a snapshot is an object")?;
         let (mut path, mut scale) = (String::new(), 1.0);

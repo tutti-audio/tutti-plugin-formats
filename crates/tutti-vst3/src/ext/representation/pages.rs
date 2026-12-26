@@ -14,7 +14,7 @@ use crate::id::{UnitId, param_id};
 use crate::plugin::Main;
 use crate::tresult::{Reading, read};
 
-/// How a plugin lays out its parameters on a remote: what the `representation` element of its XML holds.
+/// How a plugin lays out its knobs on a remote control, read from its XML.
 ///
 /// [`PluginXmlRepresentation::read`] gives one, and [`str::parse`] reads one from the XML text.
 ///
@@ -40,7 +40,7 @@ pub struct Representation {
     pub pages: Vec<RepresentationPage>,
 }
 
-/// A page of a [`Representation`]: what the remote shows at once.
+/// What the remote shows at once: one page of a [`Representation`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -49,7 +49,8 @@ pub struct RepresentationPage {
     pub name: String,
     /// The unit the page is about, if the plugin says.
     pub unit: Option<UnitId>,
-    /// The cells in order, those of cell groups among them. An empty one leaves a gap on the remote.
+    /// The cells in order, those of cell groups among them. An empty one leaves a gap on the
+    /// remote.
     pub cells: Vec<RepresentationCell>,
 }
 
@@ -75,7 +76,7 @@ pub struct RepresentationLayer {
     pub titles: Vec<String>,
 }
 
-/// What a [`RepresentationLayer`] is (`LayerType`).
+/// What a [`RepresentationLayer`] is: a knob, a switch, a light and so on (`LayerType`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -114,7 +115,16 @@ impl LayerKind {
         })
     }
 
-    /// Returns whether your user changes a value with it, and does not only see one.
+    /// Returns whether the user changes a value with it, and does not only see one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::LayerKind;
+    ///
+    /// assert!(LayerKind::Fader.is_control());
+    /// assert!(!LayerKind::Led.is_control());
+    /// ```
     #[must_use]
     pub const fn is_control(self) -> bool {
         match self {
@@ -129,12 +139,45 @@ impl LayerKind {
 }
 
 impl<C: Main> PluginXmlRepresentation<'_, C> {
-    /// Reads the plugin's representation for the remote `info`, or returns `None` if the plugin has none for it: it
-    /// answered `kResultFalse`, `kInvalidArgument` or `kNotImplemented`.
+    /// Returns the layout for the remote `info`, or `None` if the plugin has none for it.
+    ///
+    /// It has none when it answers `kResultFalse`, `kInvalidArgument` or `kNotImplemented`.
     ///
     /// # Errors
     ///
-    /// Those of [`write`](Self::write) for another answer, and those of [`Representation::from_str`].
+    /// Those of [`write`](Self::write) for another answer, and those of parsing the XML
+    /// ([`Representation::from_str`](std::str::FromStr::from_str)): [`ErrorKind::Malformed`] for
+    /// text that is not such XML, and [`ErrorKind::Unsupported`] for a layout made from templates.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_vst3::RepresentationInfo;
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # use tutti_vst3::{Host, Module};
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let path = tutti_vst3_test_plugin::library_path();
+    /// # // The test plugin offers its optional interfaces only when a test asks for them.
+    /// # // SAFETY: the library is the test plugin of this workspace.
+    /// # let library = unsafe { libloading::Library::new(&path)? };
+    /// # // SAFETY: the symbol is an `extern "C" fn(u32)`.
+    /// # let set = unsafe { library.get::<extern "C" fn(u32)>(b"tutti_test_set_extra_exts")? };
+    /// # set(tutti_vst3_test_plugin::extras::extra_ext::XML);
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, path)?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.next().ok_or("no class")??;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "my host")?, &class.id)?;
+    /// let layouts = plugin.xml_representation().ok_or("no layouts")?;
+    /// let generic = layouts.read(&RepresentationInfo::generic(8))?.ok_or("none")?;
+    /// assert_eq!(generic.pages[0].name, "Main Page");
+    /// // The second place of the page is left empty.
+    /// assert!(generic.pages[0].cells[1].layers.is_empty());
+    /// // This plugin has nothing for a remote of the vendor "Nobody".
+    /// assert!(layouts.read(&RepresentationInfo::new("Nobody"))?.is_none());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn read(&self, info: &RepresentationInfo) -> Result<Option<Representation>, Error> {
         let mut xml = Vec::new();
         match self.write(info, &mut xml) {
@@ -163,13 +206,16 @@ impl FromStr for Representation {
 
     /// Reads the first `representation` element of the XML.
     ///
-    /// A `&` that starts no entity stands for itself: the SDK's `XmlRepresentationHelper` writes names as they are.
+    /// See [`Representation`] for an example.
+    ///
+    /// A `&` that starts no entity stands for itself: the SDK's `XmlRepresentationHelper` writes
+    /// names as they are.
     ///
     /// # Errors
     ///
     /// - [`ErrorKind::Malformed`]: the text is not such XML.
-    /// - [`ErrorKind::Unsupported`]: a page, cell group or cell is made from a template. The SDK names templates and
-    ///   does not say how they work.
+    /// - [`ErrorKind::Unsupported`]: a page, cell group or cell is made from a template. The SDK
+    ///   names templates and does not say how they work.
     fn from_str(xml: &str) -> Result<Representation, Error> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().allow_dangling_amp = true;
@@ -266,7 +312,8 @@ impl Pages {
         Ok(())
     }
 
-    /// Ends an element; true for the `representation`. The reader has checked that it is the one open.
+    /// Ends an element; true for the `representation`. The reader has checked that it is the one
+    /// open.
     fn end(&mut self, name: &str) -> bool {
         match name {
             "page" => self.done.pages.extend(self.page.take()),
@@ -420,7 +467,8 @@ mod tests {
         assert_eq!(kinds, [Some(LayerKind::Led), Some(LayerKind::Switch)]);
     }
 
-    /// `kNoParamId`, which `XmlRepresentationHelper` prints with `%d`, and an id reserved for the host.
+    /// `kNoParamId`, which `XmlRepresentationHelper` prints with `%d`, and an id reserved for the
+    /// host.
     #[test]
     fn an_id_a_plugin_may_not_use_is_no_parameter() {
         let read = read(

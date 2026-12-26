@@ -1,5 +1,5 @@
-//! Off Linux there is no run loop: these types hold nothing and do nothing, so that the host's objects are
-//! made and ended the same way everywhere.
+//! Off Linux there is no run loop: these types hold nothing and do nothing, so that the host's
+//! objects are made and ended the same way everywhere.
 
 use tutti_rt_main_thread::{MainThreadId, MainThreadMarker};
 use tutti_vst3_sys::Class;

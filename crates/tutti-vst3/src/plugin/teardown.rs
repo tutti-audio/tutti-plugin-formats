@@ -12,8 +12,8 @@ use super::states::{Main, State};
 use super::{Inner, Plugin};
 
 impl Inner {
-    /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the component and
-    /// on a separate controller, both released, the main-only payloads taken.
+    /// Ends the plugin objects: the handler cleared, the proxies disconnected, `terminate` on the
+    /// component and on a separate controller, both released, the main-only payloads taken.
     pub(super) fn destroy(&mut self) {
         // The view first: it never outlives its controller, and its plugin calls the frame until it ends.
         self.gui.end(&self.host_state, &self.state, self.main);
@@ -69,8 +69,8 @@ impl Inner {
         self.host_state.panics.bin.clear();
     }
 
-    /// Tears the plugin down. The value is the plugin's refusal of `setActive(false)`, which ended the
-    /// activation all the same.
+    /// Tears the plugin down. The value is the plugin's refusal of `setActive(false)`, which ended
+    /// the activation all the same.
     pub(super) fn finish(mut self: Box<Self>, wait: bool) -> Result<Option<Error>, Box<Inner>> {
         // Without waiting, the role's lock is taken here and kept until the plugin is deactivated, so no
         // other thread can enter between the probe and the deactivation.
@@ -139,25 +139,27 @@ impl<S: State> Drop for Plugin<S> {
     }
 }
 
-/// What [`Plugin::close`] gives back.
+/// What [`Plugin::close`] returns.
 #[derive(Debug)]
 pub struct PluginClosed {
-    /// The plugin's refusal of `setActive(false)`, when it was still active and refused.
+    /// The plugin's refusal of `setActive(false)`, if it was still active and refused.
     pub refused: Option<Error>,
 }
 
 impl<S: Main> Plugin<S> {
-    /// Ends the plugin without waiting: deactivates if needed, terminates and releases.
+    /// Destroys the plugin without waiting: deactivates it if needed, then terminates and releases
+    /// it.
     ///
-    /// A plugin that refuses `setActive(false)` is torn down all the same, and [`PluginClosed::refused`] holds its
-    /// answer. A drop ends the plugin the same way and says nothing: `close` is the call that reports.
+    /// Use it rather than a drop when you want to know about a problem. A plugin that refuses
+    /// `setActive(false)` is destroyed all the same, and [`PluginClosed::refused`] has its answer.
     ///
     /// # Errors
     ///
-    /// A [`Failed`] ("close the plugin", [`ErrorKind::Busy`]) giving the plugin back while another thread
-    /// holds the [`AudioThread`], or this one forgot it: retry later. `Failed` is `!Send`; `?` converts it to
-    /// an [`Error`] in a function that returns one (the plugin is then dropped), and
-    /// [`into_inner`](Failed::into_inner) keeps it to retry.
+    /// A [`Failed`] with [`ErrorKind::Busy`] ("close the plugin") gives the plugin back while
+    /// another thread has the [`AudioThread`], this one forgot it, or a host callback of the plugin
+    /// is running (your app closed it from the `with_notify` function of its own callback). Retry
+    /// later. `Failed` is `!Send`: `?` converts it to an [`Error`] (dropping the plugin), and
+    /// [`into_inner`](Failed::into_inner) keeps the plugin to try again.
     ///
     /// # Examples
     ///
@@ -165,7 +167,7 @@ impl<S: Main> Plugin<S> {
     /// use tutti_vst3::{Plugin, State};
     ///
     /// fn shut<S: tutti_vst3::Main>(mut plugin: Plugin<S>) {
-    ///     // `close` never waits: while another thread holds the audio-thread role it gives the plugin back.
+    ///     // While another thread has the audio-thread role, the plugin comes back.
     ///     while let Err(busy) = plugin.close() {
     ///         plugin = busy.into_inner();
     ///         std::thread::yield_now();

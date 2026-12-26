@@ -62,8 +62,8 @@ impl Core {
         let _ = self.failure.set(what);
     }
 
-    /// Whether the call is refused: the stream ended, the caller is not on the main thread, or it failed.
-    /// Lock-free: a plugin's other thread never waits on the main thread's bookkeeping.
+    /// Whether the call is refused: the stream ended, the caller is not on the main thread, or it
+    /// failed. Lock-free: a plugin's other thread never waits on the main thread's bookkeeping.
     fn refused(&self) -> bool {
         if !self.live.load(Ordering::Acquire) {
             return true;
@@ -397,7 +397,8 @@ impl StreamHandle {
         .unwrap_or(std::ptr::null_mut())
     }
 
-    /// Makes the stream inert, takes its bytes, and makes the context's attribute list answer refusals.
+    /// Makes the stream inert, takes its bytes, and makes the context's attribute list answer
+    /// refusals.
     fn end(&self) -> Vec<u8> {
         self.core.live.store(false, Ordering::Release);
         self.ended.store(true, Ordering::Release);
@@ -423,9 +424,10 @@ impl StreamHandle {
 
 /// Parks the stream (inert) in the plugin's lot; it is never freed while the module lives.
 ///
-/// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`, and a
-/// thread of the plugin may be inside a call), so it only chooses: at the owner's count (also for its attribute
-/// list), the next call of its kind takes the stream back; above it, it is kept and never reused.
+/// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`,
+/// and a thread of the plugin may be inside a call), so it only chooses: at the owner's count (also
+/// for its attribute list), the next call of its kind takes the stream back; above it, it is kept
+/// and never reused.
 impl Drop for StreamHandle {
     fn drop(&mut self) {
         drop(self.end());
@@ -444,9 +446,9 @@ impl Drop for StreamHandle {
     }
 }
 
-/// Reads `reader` to its end, under a panic guard, up to `limit` bytes: an I/O error is [`ErrorKind::Io`] with
-/// the error as its source, a panic is [`ErrorKind::Panicked`], more than `limit` bytes is
-/// [`ErrorKind::InvalidInput`].
+/// Reads `reader` to its end, under a panic guard, up to `limit` bytes: an I/O error is
+/// [`ErrorKind::Io`] with the error as its source, a panic is [`ErrorKind::Panicked`], more than
+/// `limit` bytes is [`ErrorKind::InvalidInput`].
 pub(crate) fn read_all(
     reader: &mut dyn Read,
     limit: usize,
@@ -476,8 +478,8 @@ pub(crate) fn read_all(
     }
 }
 
-/// Writes `bytes` to `writer`, under a panic guard: an I/O error is [`ErrorKind::Io`] with the error as its
-/// source, a panic is [`ErrorKind::Panicked`].
+/// Writes `bytes` to `writer`, under a panic guard: an I/O error is [`ErrorKind::Io`] with the
+/// error as its source, a panic is [`ErrorKind::Panicked`].
 pub(crate) fn write_all(
     writer: &mut dyn Write,
     bytes: &[u8],

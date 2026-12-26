@@ -29,8 +29,8 @@ pub(super) struct Layout {
     pub(super) audio_out: Vec<u32>,
     pub(super) event_in: Vec<u32>,
     pub(super) event_out: Vec<u32>,
-    /// Whether each audio bus is active, and the bus indexes of the active ones in order: the blocks carry
-    /// buffers for those only.
+    /// Whether each audio bus is active, and the bus indexes of the active ones in order: the
+    /// blocks carry buffers for those only.
     pub(super) active_in: Vec<bool>,
     pub(super) active_out: Vec<bool>,
     pub(super) idx_in: Vec<usize>,
@@ -217,14 +217,57 @@ impl Source for BusSource<'_> {
 }
 
 impl<S: PreActive> Plugin<S> {
-    /// The buses of `media` and `direction`: `len` is `getBusCount` read once; an item the plugin refuses
-    /// is that item's `Err` and the walk goes on.
+    /// Returns the plugin's buses of one kind (`media`) and direction.
     ///
-    /// The header annotates the bus calls "Initialized"; every state before activation offers them.
+    /// The count is read once. An item the plugin refuses is that item's `Err`, and the walk goes
+    /// on. Every state before activation offers this, as the header marks the bus calls
+    /// "Initialized".
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Malformed`] when the count is negative.
+    /// [`ErrorKind::Malformed`] if the count is negative.
+    ///
+    /// # Examples
+    ///
+    /// Looking at the buses of the test effect, and changing one:
+    ///
+    /// ```
+    /// use tutti_vst3::{BusType, Direction, MediaType, ProposalReply, SpeakerMask};
+    /// # use tutti_vst3::{Host, Module};
+    /// # use tutti_vst3::tutti_rt_main_thread::MainThreadMarker;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+    /// # let module = Module::open(main, tutti_vst3_test_plugin::library_path())?;
+    /// # let factory = module.factory(main);
+    /// # let class = factory.class_infos()?.filter_map(Result::ok)
+    /// #     .find(|c| c.is_effect()).ok_or("none")?;
+    /// # let mut plugin = factory.create_plugin(&Host::new(main, "docs")?, &class.id)?;
+    ///
+    /// let inputs: Vec<_> = plugin
+    ///     .buses(MediaType::Audio, Direction::Input)?
+    ///     .collect::<Result<_, _>>()?;
+    /// assert_eq!(inputs.len(), 2);
+    /// assert_eq!(inputs[1].kind, BusType::Aux);
+    /// assert_eq!(plugin.bus_info(MediaType::Audio, Direction::Input, 1)?, inputs[1]);
+    ///
+    /// // Switch the side input on and off again.
+    /// plugin.activate_bus(MediaType::Audio, Direction::Input, 1)?;
+    /// plugin.deactivate_bus(MediaType::Audio, Direction::Input, 1)?;
+    ///
+    /// // Ask for a mono output, leaving the other buses as they are.
+    /// let reply = plugin.propose_arrangements(&[(Direction::Output, 0, SpeakerMask::MONO)])?;
+    /// assert_eq!(reply, ProposalReply::Accepted);
+    /// assert_eq!(plugin.bus_arrangement(Direction::Output, 0)?, SpeakerMask::MONO);
+    ///
+    /// // Or give every audio bus an arrangement at once: two inputs, one output.
+    /// let reply = plugin.set_bus_arrangements(
+    ///     &[SpeakerMask::STEREO, SpeakerMask::MONO],
+    ///     &[SpeakerMask::STEREO],
+    /// )?;
+    /// assert_eq!(reply, ProposalReply::Accepted);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn buses(&self, media: MediaType, direction: Direction) -> Result<Buses<'_>, Error> {
         Ok(Buses::new(
             Call::BusInfo,
@@ -237,12 +280,17 @@ impl<S: PreActive> Plugin<S> {
         ))
     }
 
-    /// One bus, by its index: its identity (`activate_bus` and the order of a block's buffers name it).
+    /// Returns one bus by its index.
+    ///
+    /// The index is what [`activate_bus`](Self::activate_bus) takes, and the order of the buses is
+    /// the order of a block's buffers.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::NotFound`] for an index the plugin does not have; [`ErrorKind::Malformed`] for a bad
-    /// reply.
+    /// - [`ErrorKind::NotFound`] for an index the plugin does not have.
+    /// - [`ErrorKind::Malformed`] for a bad reply.
+    ///
+    /// See [`buses`](Self::buses) for an example.
     pub fn bus_info(
         &self,
         media: MediaType,
@@ -259,12 +307,27 @@ impl<S: PreActive> Plugin<S> {
         self.inner.bus_info(media, direction, index)
     }
 
-    /// The route `routing` takes, when the plugin answers one (`getRoutingInfo`).
+    /// Returns the output that the input named by `routing` goes to, when the plugin says
+    /// (`getRoutingInfo`).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] for `kResultFalse` and [`ErrorKind::Unsupported`] for `kNotImplemented` (no route);
-    /// [`ErrorKind::Malformed`] for a reply that cannot be legal.
+    /// - [`ErrorKind::Refused`] for `kResultFalse` and [`ErrorKind::Unsupported`] for
+    ///   `kNotImplemented`: there is no route.
+    /// - [`ErrorKind::Malformed`] for a reply that cannot be legal.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_vst3::{Inactive, MediaType, Plugin, RoutingInfo};
+    ///
+    /// fn where_does_it_go(plugin: &Plugin<Inactive>) {
+    ///     match plugin.routing_info(&RoutingInfo::new(MediaType::Event, 0)) {
+    ///         Ok(out) => println!("event bus 0 goes to {:?} bus {}", out.media, out.bus),
+    ///         Err(no_route) => println!("{no_route}"),
+    ///     }
+    /// }
+    /// ```
     pub fn routing_info(&self, routing: &RoutingInfo) -> Result<RoutingInfo, Error> {
         let mut input = RawRouting {
             mediaType: media_raw(routing.media),
@@ -311,11 +374,13 @@ impl<S: PreActive> Plugin<S> {
         }
     }
 
-    /// The arrangement of an audio bus.
+    /// Returns which speakers an audio bus feeds, as the plugin says now.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin declines.
+    /// [`ErrorKind::Refused`] if the plugin declines.
+    ///
+    /// See [`buses`](Self::buses) for an example.
     pub fn bus_arrangement(
         &self,
         direction: Direction,
@@ -324,32 +389,29 @@ impl<S: PreActive> Plugin<S> {
         self.inner.arrangement(direction, index)
     }
 
-    /// Offers the plugin new arrangements for some of its audio buses, of either direction
-    /// (`setBusArrangements`): the call carries one arrangement per bus, each `changes` names and, for every other
-    /// bus, the one `getBusArrangement` answers now, as the SDK's side chain test does
-    /// (testsuite/bus/sidechainarrangement.cpp). Nothing is filled in or altered: an empty arrangement, asked for
-    /// or current, is offered as it is (the SDK's wrappers send one for a bus of no channels).
+    /// Asks for new speaker arrangements on some audio buses, and keeps the rest
+    /// (`setBusArrangements`).
+    ///
+    /// The VST 3 call takes one arrangement for every bus. So each bus not named in `changes` is
+    /// sent the one `getBusArrangement` answers now, as the SDK's side chain test does
+    /// (`testsuite/bus/sidechainarrangement.cpp`). Nothing is filled in or altered: an empty
+    /// arrangement, asked for or current, is offered as it is.
     ///
     /// What the plugin did is read back with [`bus_info`](Self::bus_info) or
     /// [`bus_arrangement`](Self::bus_arrangement), whatever the reply.
     ///
     /// # Errors
     ///
-    /// Before the plugin is offered anything: [`ErrorKind::InvalidInput`] for a bus named twice,
-    /// [`ErrorKind::NotFound`] for a bus the plugin does not have, [`ErrorKind::Refused`] and
-    /// [`ErrorKind::Malformed`] for an unnamed bus whose arrangement cannot be read (the call takes one for every
-    /// bus, so give it one in `changes`). Then as
-    /// [`set_bus_arrangements`](Self::set_bus_arrangements).
+    /// Before the plugin is offered anything:
     ///
-    /// # Examples
+    /// - [`ErrorKind::InvalidInput`] for a bus named twice.
+    /// - [`ErrorKind::NotFound`] for a bus the plugin does not have.
+    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`] for an unnamed bus whose arrangement
+    ///   cannot be read (so name it in `changes`).
     ///
-    /// ```no_run
-    /// # use tutti_vst3::{Direction, Error, Inactive, Plugin, SpeakerMask};
-    /// # fn demo(plugin: &mut Plugin<Inactive>) -> Result<(), Error> {
-    /// plugin.propose_arrangements(&[(Direction::Output, 0, SpeakerMask::MONO)])?;
-    /// # Ok(())
-    /// # }
-    /// ```
+    /// Then as [`set_bus_arrangements`](Self::set_bus_arrangements).
+    ///
+    /// See [`buses`](Self::buses) for an example.
     pub fn propose_arrangements(
         &mut self,
         changes: &[(Direction, usize, SpeakerMask)],
@@ -395,14 +457,41 @@ impl<S: PreActive> Plugin<S> {
         self.set_bus_arrangements(&inputs, &outputs)
     }
 
-    /// Offers the plugin an arrangement per audio bus (`setBusArrangements`): [`ProposalReply::Accepted`] when
-    /// it took them, [`ProposalReply::Adapted`] when it kept or chose others.
+    /// Offers the plugin a speaker arrangement for every audio bus (`setBusArrangements`).
+    ///
+    /// [`ProposalReply::Accepted`] means it took them. [`ProposalReply::Adapted`] means it kept or
+    /// chose others.
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::InvalidInput`] for more buses than an `int32` counts, or a count of arrangements that is
-    /// not the plugin's count of audio buses (the plugin is not called); [`ErrorKind::Refused`] and
-    /// [`ErrorKind::Malformed`] for the plugin's answer.
+    /// - [`ErrorKind::InvalidInput`] if there are more buses than an `int32` counts, or not one
+    ///   arrangement per audio bus (the plugin is not called).
+    /// - [`ErrorKind::Refused`] or [`ErrorKind::Malformed`] for the plugin's answer.
+    ///
+    /// See [`buses`](Self::buses) for an example.
+    ///
+    /// Read what the plugin kept with [`bus_arrangement`](Self::bus_arrangement), and propose again
+    /// or accept it.
+    ///
+    /// # How this follows the SDK
+    ///
+    /// The binding does with arrangements what the SDK's hosting code does, and nothing more (paths
+    /// are under `public.sdk/source/vst`):
+    ///
+    /// - A bus's buffers have `BusInfo::channelCount` channels (`hosting/processdata.cpp`,
+    ///   `HostProcessData::createBuffers`), which asks for no arrangement. `ivstaudioprocessor.h`
+    ///   says `getBusInfo` and `getBusArrangement` "should be always return the same information",
+    ///   and the validator fails a plugin whose counts differ
+    ///   (`testsuite/bus/checkaudiobusarrangement.cpp`), but the host side does not compare them:
+    ///   the arrangement is reported as read.
+    /// - A plugin that declines `getBusArrangement` still has its buses used, without one
+    ///   (`auwrapper/auwrapper.mm`, `AUWrapper::Initialize`).
+    /// - The unnamed buses of a proposal are offered their current arrangements
+    ///   (`testsuite/bus/sidechainarrangement.cpp`); the header: "The host should always deliver
+    ///   the same number of input and output busses than the plug-in needs". No arrangement is
+    ///   substituted, so a bus of no channels is offered the empty one, which the wrappers also
+    ///   send (`auwrapper/auwrapper.mm`, `numChannelsToSpeakerArrangement`). The SDK does not say
+    ///   what to send for a bus whose arrangement cannot be read, so such a proposal is an error.
     pub fn set_bus_arrangements(
         &mut self,
         inputs: &[SpeakerMask],
@@ -447,12 +536,15 @@ impl<S: PreActive> Plugin<S> {
         }
     }
 
-    /// Activates a bus (`activateBus(.., true)`); all buses start inactive. Allowed before `setupProcessing` as
-    /// a widening of the header's "Setup Done".
+    /// Switches a bus on (`activateBus`). All buses start off.
+    ///
+    /// It is allowed before `setupProcessing`, which widens the header's "Setup Done".
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin declines.
+    /// [`ErrorKind::Refused`] if the plugin declines.
+    ///
+    /// See [`buses`](Self::buses) for an example.
     pub fn activate_bus(
         &mut self,
         media: MediaType,
@@ -462,11 +554,13 @@ impl<S: PreActive> Plugin<S> {
         self.set_bus_active(media, direction, index, true)
     }
 
-    /// Deactivates a bus (`activateBus(.., false)`). As [`activate_bus`](Self::activate_bus).
+    /// Switches a bus off. It is the reverse of [`activate_bus`](Self::activate_bus).
     ///
     /// # Errors
     ///
-    /// [`ErrorKind::Refused`] when the plugin declines.
+    /// [`ErrorKind::Refused`] if the plugin declines.
+    ///
+    /// See [`buses`](Self::buses) for an example.
     pub fn deactivate_bus(
         &mut self,
         media: MediaType,

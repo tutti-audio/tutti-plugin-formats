@@ -84,8 +84,8 @@ impl Arena {
         Some((self.bytes[at..].as_ptr(), at))
     }
 
-    /// Validates `units` as UTF-16 and stores them as UTF-8 in the byte arena: the offset and the length in
-    /// bytes. Nothing is allocated.
+    /// Validates `units` as UTF-16 and stores them as UTF-8 in the byte arena: the offset and the
+    /// length in bytes. Nothing is allocated.
     pub(crate) fn push_utf16_as_utf8(&mut self, units: &[u16]) -> Result<(usize, usize), Refusal> {
         let mut size = 0usize;
         for c in char::decode_utf16(units.iter().copied()) {
@@ -130,7 +130,8 @@ fn pitch(note: NoteNumber) -> i16 {
     i16::from(note.get())
 }
 
-/// The C event of `event`, its payloads copied into `arena`. `bus_ok` and `channels` say what the plugin has.
+/// The C event of `event`, its payloads copied into `arena`. `bus_ok` and `channels` say what the
+/// plugin has.
 pub(crate) fn encode(
     event: &Event<'_>,
     sample_offset: i32,
@@ -301,8 +302,9 @@ pub(crate) fn encode(
     Ok(raw)
 }
 
-/// A C event held by value. Its pointer fields are null (a stored output event) or point into the arena of
-/// the object that holds it (an input event): data owned alongside, never another thread's.
+/// A C event by value. Its pointer fields are null (a stored output event) or point into the
+/// arena of the object that holds it (an input event): data owned alongside, never another
+/// thread's.
 #[derive(Clone, Copy)]
 pub(crate) struct PlainEvent(pub(crate) RawEvent);
 
@@ -316,16 +318,16 @@ pub(crate) struct Payload {
     pub(crate) text: Option<(usize, usize)>,
 }
 
-/// Validates a plugin's event and copies its payload into `arena`: the stored event has its pointers
-/// zeroed and the offsets in `Payload` say where the copies are (text is stored as UTF-8 in the byte
-/// arena).
+/// Validates a plugin's event and copies its payload into `arena`: the stored event has its
+/// pointers zeroed and the offsets in `Payload` say where the copies are (text is stored as UTF-8
+/// in the byte arena).
 ///
 /// Every check [`view`] relies on is made here, so a stored event always views.
 ///
 /// # Safety
 ///
-/// `raw`'s pointer fields are the plugin's: valid for the lengths they state (the length is checked here
-/// against the arena before any read, and the pointer against null).
+/// `raw`'s pointer fields are the plugin's: valid for the lengths they state (the length is checked
+/// here against the arena before any read, and the pointer against null).
 pub(crate) unsafe fn decode_into(
     raw: &RawEvent,
     arena: &mut Arena,
@@ -456,8 +458,8 @@ fn check_unit(x: f32) -> Result<(), Refusal> {
     }
 }
 
-/// Reads `len` UTF-16 units from `text` (never to a terminator), validates them and stores them as UTF-8
-/// in the byte arena: the offset and the length in bytes.
+/// Reads `len` UTF-16 units from `text` (never to a terminator), validates them and stores them as
+/// UTF-8 in the byte arena: the offset and the length in bytes.
 ///
 /// # Safety
 ///
@@ -483,8 +485,8 @@ unsafe fn copy_text(
     arena.push_utf16_as_utf8(units)
 }
 
-/// The public event of a stored one, borrowing the byte arena. `None` for an event type `decode_into`
-/// does not store (it refuses those, so this does not happen).
+/// The public event of a stored one, borrowing the byte arena. `None` for an event type
+/// `decode_into` does not store (it refuses those, so this does not happen).
 pub(crate) fn view<'a>(raw: &RawEvent, payload: Payload, arena: &'a Arena) -> Option<Event<'a>> {
     let ty = u32::from(raw.r#type);
     let note = |id: i32| NoteId::new(id);

@@ -25,8 +25,8 @@ use super::buses::Layout;
 use super::create::read_param_ids;
 use super::{Inner, audio};
 
-/// A borrowed pointer to the plugin's `IAudioProcessor`, owned by the `Inner` that outlives the role's use of
-/// it.
+/// A borrowed pointer to the plugin's `IAudioProcessor`, owned by the `Inner` that outlives the
+/// role's use of it.
 #[derive(Clone, Copy)]
 pub(super) struct PluginPtr(pub(super) NonNull<IAudioProcessor>);
 
@@ -66,8 +66,8 @@ pub(super) struct Tables {
     pub(super) outputs: Box<[AudioBusBuffers]>,
     pub(super) in_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
     pub(super) out_ptrs: Box<[Box<[*mut std::ffi::c_void]>]>,
-    /// What an inactive bus is given: one zeroed channel shared by every inactive input, and zeroed channels of
-    /// their own for each inactive output (a plugin may write to what it is given).
+    /// What an inactive bus is given: one zeroed channel shared by every inactive input, and zeroed
+    /// channels of their own for each inactive output (a plugin may write to what it is given).
     pub(super) silent_in: Box<[u64]>,
     pub(super) silent_out: Box<[SilentChannels]>,
 }
@@ -93,8 +93,8 @@ pub(crate) struct Activation {
     pub(super) setup: ProcessSetup,
     pub(super) width: FloatWidth,
     pub(super) params: Box<[u32]>,
-    /// Whether a block's context carries the system time: the plugin asks for it, or says nothing of what it
-    /// asks for.
+    /// Whether a block's context carries the system time: the plugin asks for it, or says nothing
+    /// of what it asks for.
     pub(super) sends_system_time: bool,
     /// What one block's input lists hold.
     pub(super) input: BlockCapacity,
@@ -102,8 +102,8 @@ pub(crate) struct Activation {
     pub(super) refused_events: tutti_rt_metrics::SharedCounter<Losses>,
     pub(super) refused_changes: tutti_rt_metrics::SharedCounter<Losses>,
     pub(super) state: Mutex<ActivationState>,
-    /// A plugin dropped on its own thread while that thread holds the role through `enter_on_main_thread`, until the
-    /// `AudioThread` that holds it ends.
+    /// A plugin dropped on its own thread while that thread holds the role through
+    /// `enter_on_main_thread`, until the `AudioThread` that holds it ends.
     pub(super) parked: MainThreadCell<Box<Inner>>,
 }
 
