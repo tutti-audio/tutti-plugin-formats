@@ -330,12 +330,12 @@ impl HostBlocks {
         let cut_off = unsafe {
             for_each_packet(list, |packet| {
                 if !out.push(Timed::new(offset, MidiEvent { cable, packet })) {
-                    out.count(Losses::refused(1));
+                    out.add_losses(Losses::refused(1));
                     kept = false;
                 }
             })
         };
-        out.count(Losses::lost(cut_off));
+        out.add_losses(Losses::lost(cut_off));
         if kept {
             0
         } else {
