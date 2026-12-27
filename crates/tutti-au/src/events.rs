@@ -183,8 +183,8 @@ impl OutEvents {
 
     /// Returns how many events were lost since the list was made.
     ///
-    /// An event is lost when the list is full, or when its time is outside the block. The unit is
-    /// told of each.
+    /// An event is refused when the list is full, or when its time is outside the block, and the
+    /// unit is told. Words at the end of a list that are no whole message are counted lost.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.losses
@@ -208,8 +208,9 @@ impl OutEvents {
         fits
     }
 
-    pub(crate) fn lose_one(&mut self) {
-        self.losses += Losses::refused(1);
+    /// Counts events the list did not take, or could not read.
+    pub(crate) fn count(&mut self, losses: Losses) {
+        self.losses += losses;
     }
 }
 

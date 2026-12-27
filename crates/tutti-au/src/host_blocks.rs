@@ -24,7 +24,7 @@ use tutti_buffers::{ChannelCount, MaxBlock, Planes};
 use tutti_events::Timed;
 use tutti_rt_main_thread::current_thread_id;
 use tutti_ump::{MessageType, Ump};
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 
 use crate::buffer_list::buffers;
 use crate::events::{MidiEvent, OutEvents};
@@ -327,14 +327,15 @@ impl HostBlocks {
         let offset = Samples::new(usize::try_from(offset).unwrap_or(usize::MAX));
         let mut kept = true;
         // SAFETY: the caller's.
-        unsafe {
+        let cut_off = unsafe {
             for_each_packet(list, |packet| {
                 if !out.push(Timed::new(offset, MidiEvent { cable, packet })) {
-                    out.lose_one();
+                    out.count(Losses::refused(1));
                     kept = false;
                 }
-            });
-        }
+            })
+        };
+        out.count(Losses::lost(cut_off));
         if kept {
             0
         } else {
@@ -375,12 +376,14 @@ pub(crate) fn event_list(packet: Ump) -> MIDIEventList {
     }
 }
 
-/// Calls `each` with every whole message of a list.
+/// Calls `each` with every whole message of a list, and returns how many packets ended in words
+/// that are no whole message.
 ///
 /// # Safety
 ///
 /// `list` is an event list with as many packets as it counts, each with as many words as it counts.
-unsafe fn for_each_packet(list: NonNull<MIDIEventList>, mut each: impl FnMut(Ump)) {
+unsafe fn for_each_packet(list: NonNull<MIDIEventList>, mut each: impl FnMut(Ump)) -> u64 {
+    let mut cut_off = 0;
     // SAFETY: the caller's. The packets follow each other, each as long as its words, and are 4-byte aligned; they
     // are read through raw pointers, as a whole `MIDIEventPacket` may reach past the end of the list. `wordCount` may
     // be past the 64 words the type declares, and the next packet then starts after all of them
@@ -392,10 +395,13 @@ unsafe fn for_each_packet(list: NonNull<MIDIEventList>, mut each: impl FnMut(Ump
             let len = (&raw const (*packet).wordCount).read_unaligned() as usize;
             let first = (&raw const (*packet).words).cast::<u32>();
             let words = std::slice::from_raw_parts(first, len);
-            tutti_ump::packets(words).for_each(&mut each);
+            let mut messages = tutti_ump::packets(words);
+            messages.by_ref().for_each(&mut each);
+            cut_off += u64::from(!messages.remainder().is_empty());
             packet = first.add(len).cast();
         }
     }
+    cut_off
 }
 
 #[cfg(test)]
@@ -431,12 +437,36 @@ mod tests {
         raw.extend([0; 128]);
         let mut read = Vec::new();
         // SAFETY: a list of two packets, each with the words it counts.
-        unsafe {
+        let cut_off = unsafe {
             for_each_packet(NonNull::from(&mut raw[..]).cast(), |packet| {
                 read.push(packet)
             })
         };
+        assert_eq!(cut_off, 0);
         assert_eq!(read[..70], long[..]);
         assert_eq!(read[70..], [last]);
+    }
+
+    /// The first word of a two-word MIDI 2.0 Note On, and nothing after it (M2-104 section
+    /// 2.1.4), at the end of one packet: the message before it is read, the packet after it too,
+    /// and the cut one is counted.
+    #[test]
+    fn words_that_are_no_whole_message_are_counted() {
+        let (first, last) = (note_on(60), note_on(62));
+        let mut raw = vec![1, 2];
+        for words in [&[first.words()[0], 0x4090_3C00][..], last.words()] {
+            raw.extend([0, 0, words.len() as u32]);
+            raw.extend(words);
+        }
+        raw.extend([0; 8]);
+        let mut read = Vec::new();
+        // SAFETY: a list of two packets, each with the words it counts.
+        let cut_off = unsafe {
+            for_each_packet(NonNull::from(&mut raw[..]).cast(), |packet| {
+                read.push(packet)
+            })
+        };
+        assert_eq!(cut_off, 1);
+        assert_eq!(read, [first, last]);
     }
 }

@@ -1,7 +1,10 @@
 use tutti_au::tutti_buffers::{ChannelCount, Planes, PlanesMut};
 use tutti_au::tutti_events::{Events, Timed};
 use tutti_au::tutti_music::TimeSignature;
-use tutti_au::tutti_ump::Ump;
+use tutti_au::tutti_ump::midi1::MidiChannel;
+use tutti_au::tutti_ump::midi1::channel_voice::NoteNumber;
+use tutti_au::tutti_ump::midi2::{ChannelVoice, Velocity};
+use tutti_au::tutti_ump::{Message, Ump};
 use tutti_au::tutti_units::{Beat, Bpm, Frame, LoopRange, Losses, Samples};
 use tutti_au::{
     AudioBufferMut, Error, ErrorKind, Event, MidiEvent, MusicalContext, OutEvents, Parameter,
@@ -36,8 +39,10 @@ fn at<T>(offset: usize, value: impl Into<T>) -> Timed<T> {
     Timed::new(Samples::new(offset), value.into())
 }
 
-fn note_on(note: u32) -> Ump {
-    Ump::masked([0x4090_0000 | note << 8, 0x8000_0000, 0, 0])
+fn note_on(key: u8) -> Ump {
+    let note = NoteNumber::new(key).expect("a note number");
+    let voice = ChannelVoice::note_on(note, Velocity::new(0x8000));
+    Ump::from(Message::midi2(MidiChannel::MIN, voice))
 }
 
 fn parameter(address: u64, value: f32, ramp: usize) -> ParameterEvent {
