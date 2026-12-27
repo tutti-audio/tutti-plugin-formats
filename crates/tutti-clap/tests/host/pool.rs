@@ -185,7 +185,7 @@ fn runs(lib: &Lib, tasks: u32) -> Vec<u32> {
 }
 
 #[test]
-fn every_task_runs_exactly_once_on_the_pools_two_threads_and_the_plugin_is_told_true() {
+fn every_task_runs_exactly_once_on_the_pools_two_threads_and_the_plugin_gets_true() {
     let asked = asked();
     let (lib, mut plugin, mut processor) = rig(TwoThreads(Arc::clone(&asked)));
     block_asking(&lib, &mut plugin, &mut processor, 8, 0);
@@ -243,7 +243,7 @@ fn an_index_the_pool_invents_is_not_a_task_and_is_not_run() {
 }
 
 #[test]
-fn a_pool_that_rejects_runs_nothing_and_the_plugin_is_told_false() {
+fn a_pool_that_rejects_runs_nothing_and_the_plugin_gets_false() {
     let asked = asked();
     let (lib, mut plugin, mut processor) = rig(Rejecting(Arc::clone(&asked)));
     block_asking(&lib, &mut plugin, &mut processor, 4, 0);

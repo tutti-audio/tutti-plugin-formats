@@ -196,7 +196,7 @@ impl<S: State> Bus<'_, S> {
     /// use tutti_au::tutti_units::Seconds;
     /// use tutti_au::Plugin;
     ///
-    /// fn tell(plugin: &Plugin) {
+    /// fn delay_outputs(plugin: &Plugin) {
     ///     for mut out in plugin.output_buses().iter() {
     ///         out.set_context_presentation_latency(Seconds::new(0.01)); // heard 10 ms later
     ///     }

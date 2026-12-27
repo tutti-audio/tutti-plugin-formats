@@ -686,7 +686,7 @@ fn a_resize_request_on_the_main_thread_reaches_the_trait_with_its_answer() {
 }
 
 #[test]
-fn destroying_the_gui_forgets_what_was_said_of_it() {
+fn destroying_the_gui_forgets_its_notices() {
     let lib = Lib::plain();
     let (mut plugin, _calls) = gui_plugin(&lib);
     let mut gui = plugin.gui().unwrap();
@@ -701,9 +701,9 @@ fn destroying_the_gui_forgets_what_was_said_of_it() {
     assert!(!gui.is_created());
     gui.create(Some(WindowApi::X11), Embedding::Embedded)
         .unwrap();
-    let said = plugin.take_notices().gui;
-    assert_eq!((said.closed, said.resize), (None, None));
-    assert_eq!(said.visible, Some(true), "a request to show outlives a gui");
+    let gui = plugin.take_notices().gui;
+    assert_eq!((gui.closed, gui.resize), (None, None));
+    assert_eq!(gui.visible, Some(true), "a request to show outlives a gui");
 }
 
 #[test]

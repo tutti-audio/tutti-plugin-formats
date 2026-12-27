@@ -120,7 +120,7 @@ fn gain_f64() {
 }
 
 #[test]
-fn the_plugin_is_told_the_block_it_is_given() {
+fn the_plugin_gets_the_block_it_is_given() {
     let mut rig = rig::<f32>(GAIN_CLASS);
     let mut io = Io::<f32>::new(40);
     let _ = rig.lib.records();

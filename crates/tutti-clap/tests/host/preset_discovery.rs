@@ -99,9 +99,9 @@ fn text(s: &str) -> Option<String> {
     Some(s.into())
 }
 
-/// What a receiver was told, in order.
+/// The calls a receiver got, in order.
 #[derive(Debug, PartialEq)]
-enum Told {
+enum Call {
     Error(i32, String),
     Begin(Option<String>, Option<String>),
     PluginId(String, String),
@@ -118,7 +118,7 @@ enum Told {
 /// `panic_at`-th.
 #[derive(Default)]
 struct Log {
-    told: Vec<Told>,
+    calls: Vec<Call>,
     begins: usize,
     stop_at: Option<usize>,
     panic_at: Option<usize>,
@@ -126,57 +126,57 @@ struct Log {
 
 impl MetadataReceiver for Log {
     fn on_error(&mut self, os_error: i32, message: &str) {
-        self.told.push(Told::Error(os_error, message.into()));
+        self.calls.push(Call::Error(os_error, message.into()));
     }
 
     fn begin_preset(&mut self, name: Option<&str>, load_key: Option<&str>) -> bool {
         self.begins += 1;
         assert_ne!(self.panic_at, Some(self.begins), "the receiver panics");
-        self.told
-            .push(Told::Begin(name.map(Into::into), load_key.map(Into::into)));
+        self.calls
+            .push(Call::Begin(name.map(Into::into), load_key.map(Into::into)));
         self.stop_at != Some(self.begins)
     }
 
     fn add_plugin_id(&mut self, id: &UniversalPluginId) {
-        self.told
-            .push(Told::PluginId(id.abi.clone(), id.id.clone()));
+        self.calls
+            .push(Call::PluginId(id.abi.clone(), id.id.clone()));
     }
 
     fn set_soundpack_id(&mut self, id: &str) {
-        self.told.push(Told::Soundpack(id.into()));
+        self.calls.push(Call::Soundpack(id.into()));
     }
 
     fn set_flags(&mut self, flags: PresetFlags) {
-        self.told.push(Told::Flags(flags));
+        self.calls.push(Call::Flags(flags));
     }
 
     fn add_creator(&mut self, creator: &str) {
-        self.told.push(Told::Creator(creator.into()));
+        self.calls.push(Call::Creator(creator.into()));
     }
 
     fn set_description(&mut self, description: &str) {
-        self.told.push(Told::Description(description.into()));
+        self.calls.push(Call::Description(description.into()));
     }
 
     fn set_timestamps(&mut self, creation: Timestamp, modification: Timestamp) {
-        self.told.push(Told::Timestamps(creation, modification));
+        self.calls.push(Call::Timestamps(creation, modification));
     }
 
     fn add_feature(&mut self, feature: &str) {
-        self.told.push(Told::Feature(feature.into()));
+        self.calls.push(Call::Feature(feature.into()));
     }
 
     fn add_extra_info(&mut self, key: &str, value: &str) {
-        self.told.push(Told::Extra(key.into(), value.into()));
+        self.calls.push(Call::Extra(key.into(), value.into()));
     }
 }
 
-fn begin(name: &str, key: &str) -> Told {
-    Told::Begin(Some(name.into()), Some(key.into()))
+fn begin(name: &str, key: &str) -> Call {
+    Call::Begin(Some(name.into()), Some(key.into()))
 }
 
-fn feature(text: &str) -> Told {
-    Told::Feature(text.into())
+fn feature(text: &str) -> Call {
+    Call::Feature(text.into())
 }
 
 fn file(name: &str) -> PathBuf {
@@ -494,7 +494,7 @@ fn a_nul_in_an_input_is_refused_before_the_plugin_is_called() {
         )
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
-    assert!(log.told.is_empty());
+    assert!(log.calls.is_empty());
     assert!(
         lib.of_kind(kind::DISCOVERY_METADATA).is_empty(),
         "get_metadata was not called"
@@ -524,21 +524,21 @@ fn a_container_file_delivers_every_call_in_order_with_its_load_keys() {
         .metadata(PresetLocation::File(&file("bank.tbank")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
+        log.calls,
         [
             begin("Bright Pad", "pad/bright"),
-            Told::PluginId("clap".into(), id(INSTRUMENT_ID).into()),
-            Told::PluginId("vst3".into(), "123e4567-e89b-12d3-a456-426614174000".into()),
-            Told::Soundpack("tutti.pack.one".into()),
-            Told::Flags(PresetFlags::IS_USER_CONTENT | PresetFlags::IS_FAVORITE),
-            Told::Creator("Ada".into()),
-            Told::Creator("Bob".into()),
-            Told::Description("A bright pad".into()),
-            Told::Timestamps(Timestamp::new(1_600_000_000), Timestamp::UNKNOWN),
+            Call::PluginId("clap".into(), id(INSTRUMENT_ID).into()),
+            Call::PluginId("vst3".into(), "123e4567-e89b-12d3-a456-426614174000".into()),
+            Call::Soundpack("tutti.pack.one".into()),
+            Call::Flags(PresetFlags::IS_USER_CONTENT | PresetFlags::IS_FAVORITE),
+            Call::Creator("Ada".into()),
+            Call::Creator("Bob".into()),
+            Call::Description("A bright pad".into()),
+            Call::Timestamps(Timestamp::new(1_600_000_000), Timestamp::UNKNOWN),
             feature("pad"),
             feature("bright"),
-            Told::Extra("bank".into(), "1".into()),
-            Told::Extra("slot".into(), "7".into()),
+            Call::Extra("bank".into(), "1".into()),
+            Call::Extra("slot".into(), "7".into()),
             begin("Dark Bass", "bass/dark"),
             feature("bass"),
         ]
@@ -560,17 +560,17 @@ fn a_single_file_and_the_plugin_location_deliver_their_presets() {
     provider
         .metadata(PresetLocation::File(&file("lead.tpreset")), &mut log)
         .unwrap();
-    assert_eq!(log.told, [Told::Begin(None, None), feature("lead")]);
+    assert_eq!(log.calls, [Call::Begin(None, None), feature("lead")]);
 
     let mut log = Log::default();
     lib.records();
     provider.metadata(PresetLocation::Plugin, &mut log).unwrap();
     assert_eq!(
-        log.told,
+        log.calls,
         [
-            Told::Begin(Some("Built In".into()), None),
-            Told::Flags(PresetFlags::IS_FACTORY_CONTENT | PresetFlags::IS_DEMO_CONTENT),
-            Told::PluginId("clap".into(), id(INSTRUMENT_ID).into()),
+            Call::Begin(Some("Built In".into()), None),
+            Call::Flags(PresetFlags::IS_FACTORY_CONTENT | PresetFlags::IS_DEMO_CONTENT),
+            Call::PluginId("clap".into(), id(INSTRUMENT_ID).into()),
             feature("instrument"),
         ]
     );
@@ -597,7 +597,7 @@ fn a_provider_that_cannot_read_a_file_reports_the_error_and_the_call_is_refused(
         error.reason(),
         "read preset metadata: the provider could not read the metadata"
     );
-    assert_eq!(log.told, [Told::Error(2, "no such file".into())]);
+    assert_eq!(log.calls, [Call::Error(2, "no such file".into())]);
 }
 
 #[test]
@@ -613,7 +613,7 @@ fn begin_preset_false_stops_the_provider_and_is_not_an_error() {
         .metadata(PresetLocation::File(&file("three.stop")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
+        log.calls,
         [begin("One", "1"), feature("a"), begin("Two", "2")],
         "nothing after the preset that stopped it"
     );
@@ -640,7 +640,7 @@ fn a_provider_that_ignores_the_stop_reaches_the_receiver_no_more() {
         .metadata(PresetLocation::File(&file("three.stop")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
+        log.calls,
         [begin("One", "1"), feature("a"), begin("Two", "2")]
     );
     assert_eq!(
@@ -666,8 +666,8 @@ fn metadata_before_the_first_begin_preset_is_dropped() {
         .metadata(PresetLocation::File(&file("x.early")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
-        [Told::Begin(Some("Late".into()), None), feature("kept")]
+        log.calls,
+        [Call::Begin(Some("Late".into()), None), feature("kept")]
     );
 }
 
@@ -686,17 +686,17 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
         error.reason(),
         "read preset metadata: the provider sent a string that is not UTF-8"
     );
-    let creators: Vec<&Told> = log
-        .told
+    let creators: Vec<&Call> = log
+        .calls
         .iter()
-        .filter(|t| matches!(t, Told::Creator(_)))
+        .filter(|t| matches!(t, Call::Creator(_)))
         .collect();
     assert_eq!(
         creators,
-        [&Told::Creator("Ada".into()), &Told::Creator("Bob".into())]
+        [&Call::Creator("Ada".into()), &Call::Creator("Bob".into())]
     );
     assert_eq!(
-        log.told.last(),
+        log.calls.last(),
         Some(&feature("bass")),
         "the rest was delivered"
     );
@@ -707,7 +707,7 @@ fn a_string_that_is_not_utf8_is_dropped_never_repaired_and_the_call_ends_in_an_e
         .metadata(PresetLocation::File(&file("x.badname")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Malformed);
-    assert!(log.told.is_empty());
+    assert!(log.calls.is_empty());
     assert_eq!(log.begins, 0);
 }
 
@@ -725,7 +725,7 @@ fn a_receiver_that_panics_gets_no_more_calls_and_the_call_reports_it() {
         .metadata(PresetLocation::File(&file("bank.tbank")), &mut log)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Panicked);
-    assert!(log.told.is_empty(), "nothing after the panic");
+    assert!(log.calls.is_empty(), "nothing after the panic");
     let source = std::error::Error::source(&error)
         .expect("the panic's message")
         .to_string();
@@ -735,7 +735,7 @@ fn a_receiver_that_panics_gets_no_more_calls_and_the_call_reports_it() {
     provider
         .metadata(PresetLocation::File(&file("lead.tpreset")), &mut log)
         .unwrap();
-    assert_eq!(log.told.len(), 2);
+    assert_eq!(log.calls.len(), 2);
 }
 
 #[test]
@@ -806,17 +806,17 @@ fn a_provider_moves_to_another_thread() {
     let (provider, _) = ready(&entry, PROVIDER);
     is_send(&provider);
     drop(entry);
-    let told = std::thread::spawn(move || {
+    let calls = std::thread::spawn(move || {
         let mut provider = provider;
         let mut log = Log::default();
         provider
             .metadata(PresetLocation::File(&file("lead.tpreset")), &mut log)
             .unwrap();
-        log.told
+        log.calls
     })
     .join()
     .unwrap();
-    assert_eq!(told, [Told::Begin(None, None), feature("lead")]);
+    assert_eq!(calls, [Call::Begin(None, None), feature("lead")]);
     assert_eq!(
         lib.counts(),
         (1, 1),
@@ -906,8 +906,8 @@ fn a_receiver_call_from_another_thread_is_refused_and_the_receiver_untouched() {
         .metadata(PresetLocation::File(&file("x.thread")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
-        [Told::Begin(Some("Main".into()), None), feature("main")],
+        log.calls,
+        [Call::Begin(Some("Main".into()), None), feature("main")],
         "nothing of the other thread's calls"
     );
     assert_eq!(log.begins, 1);
@@ -928,9 +928,9 @@ fn a_null_plugin_id_or_extra_info_argument_is_dropped_without_an_error() {
         .metadata(PresetLocation::File(&file("x.nulls")), &mut log)
         .unwrap();
     assert_eq!(
-        log.told,
+        log.calls,
         [
-            Told::Begin(Some("Nulls".into()), None),
+            Call::Begin(Some("Nulls".into()), None),
             feature("after nulls")
         ]
     );
@@ -945,8 +945,8 @@ fn flag_bits_clap_does_not_define_reach_the_receiver() {
     provider
         .metadata(PresetLocation::File(&file("x.flags")), &mut log)
         .unwrap();
-    let Some(Told::Flags(flags)) = log.told.get(1) else {
-        panic!("no flags in {:?}", log.told);
+    let Some(Call::Flags(flags)) = log.calls.get(1) else {
+        panic!("no flags in {:?}", log.calls);
     };
     assert_eq!(flags.bits(), 0x8000_0001);
 }

@@ -19,7 +19,7 @@ trials!(
     other_parameters_are_followed_once_their_notice_is_taken,
     a_preset_of_a_version_2_unit_gives_every_parameter_when_it_can_be_read,
     a_state_of_a_version_3_unit_is_one_notice,
-    the_end_of_the_units_process_is_told_from_anothers,
+    the_end_of_the_units_process_differs_from_anothers,
     a_dropped_plugin_leaves_no_observer_and_frees_its_unit,
     a_units_properties_are_read_and_set,
     each_property_that_changes_is_its_own_notice,
@@ -184,7 +184,7 @@ fn a_state_of_a_version_3_unit_is_one_notice() {
     assert!(plugin.take_notices().contains(Notices::PARAMETER_VALUES));
 }
 
-fn the_end_of_the_units_process_is_told_from_anothers() {
+fn the_end_of_the_units_process_differs_from_anothers() {
     let plugin = test_unit(MUSIC_EFFECT);
     let _ = plugin.take_notices();
     let unit = LastUnit::get().unwrap();

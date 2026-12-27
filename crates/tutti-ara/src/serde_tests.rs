@@ -391,12 +391,12 @@ fn an_error_keeps_its_kind_reason_and_cause_text() {
 }
 
 #[test]
-fn a_read_error_keeps_what_it_said_and_its_cause_text() {
+fn a_read_error_keeps_its_message_and_its_cause_text() {
     let error = ReadError::new(Chain);
     let read: ReadError = postcard::from_bytes(&bytes(&error)).unwrap();
     assert_eq!(read.to_string(), "outer");
-    let said = std::error::Error::source(&read).unwrap();
-    assert_eq!(said.source().unwrap().to_string(), "inner");
+    let cause = std::error::Error::source(&read).unwrap();
+    assert_eq!(cause.source().unwrap().to_string(), "inner");
     assert_eq!(bytes(&read), bytes(&error));
 }
 

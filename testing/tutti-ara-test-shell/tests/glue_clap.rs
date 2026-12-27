@@ -489,7 +489,7 @@ fn an_editor_renderer_holds_regions_or_sequences_never_both_and_may_run_while_ac
 }
 
 #[test]
-fn an_editor_view_is_told_the_selection_and_the_hidden_sequences() {
+fn an_editor_view_is_given_the_selection_and_the_hidden_sequences() {
     let rig = Rig::new();
     let init = rig.init();
     let (_controller, _plugin, mut bound) = bound(&rig, &init, Roles::EDITOR_VIEW);

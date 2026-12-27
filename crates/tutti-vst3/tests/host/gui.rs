@@ -258,7 +258,7 @@ fn the_plugin_refusing_attached_is_a_refusal_and_a_bad_answer_is_malformed() {
 }
 
 #[test]
-fn resize_view_from_attached_is_answered_and_the_view_is_told_the_size() {
+fn resize_view_from_attached_is_answered_and_the_view_is_given_the_size() {
     let lib = lib_with_view(0);
     lib.set_view_fault(view_fault::RESIZE_IN_ATTACHED);
     let (host, calls) = gui_host(true);

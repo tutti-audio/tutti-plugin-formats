@@ -303,7 +303,7 @@ impl Inner {
             if !single {
                 self.connect(&component, &controller)?;
             }
-            self.tell_component_state(&component, &controller);
+            self.give_component_state(&component, &controller);
         }
         Ok(())
     }
@@ -314,7 +314,7 @@ impl Inner {
     ///
     /// These calls do not count as a use of the plugin: no companion API forbids them before its
     /// bind.
-    fn tell_component_state(
+    fn give_component_state(
         &self,
         component: &ComPtr<IComponent>,
         controller: &ComPtr<IEditController>,
