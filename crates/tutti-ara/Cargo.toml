@@ -27,6 +27,7 @@ serde = [
     "rgb/serde",
     "tutti-music/serde",
     "tutti-units/serde",
+    "tutti-au?/serde",
     "tutti-buffers/serde",
     "tutti-clap?/serde",
     "tutti-vst3?/serde",
