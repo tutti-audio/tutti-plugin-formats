@@ -1081,6 +1081,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=e9aa52f9bdbfaab3c60170e042331b6b4c073609#e9aa52f9bdbfaab3c60170e042331b6b4c073609"
 dependencies = [
  "bytemuck",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
