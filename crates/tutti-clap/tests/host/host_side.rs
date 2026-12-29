@@ -117,6 +117,37 @@ fn a_params_rescan_is_a_notice_of_every_flag_asked_and_a_take_clears_it() {
 }
 
 #[test]
+fn a_take_of_the_params_rescan_leaves_the_other_notices_and_the_wake() {
+    let lib = Lib::plain();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let plugin = make_with(
+        &lib,
+        &woken(&wakes).with_extensions(HostExtensions::PARAMS),
+        INSTRUMENT,
+        None,
+    );
+    let rescan = |flags: ParamRescan| lib.host_call(1, op::PARAMS_RESCAN, i64::from(flags.bits()));
+    elsewhere(&lib, op::PARAMS_REQUEST_FLUSH, 0);
+    rescan(ParamRescan::VALUES);
+    rescan(ParamRescan::TEXT);
+    assert_eq!(
+        plugin.take_params_rescan(),
+        ParamRescan::VALUES | ParamRescan::TEXT
+    );
+    assert_eq!(plugin.take_params_rescan(), ParamRescan::empty());
+    elsewhere(&lib, op::PARAMS_REQUEST_FLUSH, 0);
+    assert_eq!(
+        wakes.load(Ordering::SeqCst),
+        1,
+        "no take of the notices yet"
+    );
+    rescan(ParamRescan::INFO);
+    let notices = plugin.take_notices();
+    assert_eq!(notices.requests, Requests::PARAMS_FLUSH);
+    assert_eq!(notices.params, ParamRescan::INFO);
+}
+
+#[test]
 fn a_flush_request_from_any_thread_is_a_request_and_wakes_the_app_once() {
     let lib = Lib::plain();
     let wakes = Arc::new(AtomicUsize::new(0));

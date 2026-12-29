@@ -19,6 +19,7 @@ use crate::callbacks::HostHandle;
 use crate::entry::Entry;
 use crate::ext::Extensions;
 use crate::ext::gui::GuiSlot;
+use crate::ext::params::ParamRescan;
 use crate::host::{HostEvent, Notices, PluginLog};
 use crate::host_state::HostState;
 use crate::logs::Logs;
@@ -455,6 +456,36 @@ impl<S: State> Plugin<S> {
     pub fn take_notices(&self) -> Notices {
         self.inner.host_state.panics.bin.clear();
         self.inner.host_state.notices.take()
+    }
+
+    /// Returns what the plugin said of its parameters since the last take, and clears it.
+    ///
+    /// It is [`Notices::params`] alone: every other notice stays for
+    /// [`take_notices`](Self::take_notices), and the
+    /// [`Host::with_notify`](crate::Host::with_notify) wake still runs once until that call.
+    ///
+    /// Call it before you send the plugin a value. The plugin's values are the newer ones after a
+    /// rescan with [`ParamRescan::VALUES`](crate::ParamRescan::VALUES), so of the values you have
+    /// not sent yet, those from before the rescan are to be dropped and those after it are not.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_clap::{ParamRescan, Plugin, State};
+    ///
+    /// /// Adds `value` to the values that wait for a block.
+    /// fn set<S: State>(plugin: &mut Plugin<S>, waiting: &mut Vec<f64>, value: f64) {
+    ///     if plugin.take_params_rescan().contains(ParamRescan::VALUES) {
+    ///         waiting.clear();
+    ///     }
+    ///     waiting.push(value);
+    /// }
+    ///
+    /// # let _ = set::<tutti_clap::Inactive>;
+    /// ```
+    #[must_use]
+    pub fn take_params_rescan(&self) -> ParamRescan {
+        self.inner.host_state.notices.take_params()
     }
 
     /// Returns the commands the plugin sent that you have not taken, oldest first.

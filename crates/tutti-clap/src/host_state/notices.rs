@@ -148,6 +148,12 @@ impl PendingNotices {
         self.notifier.take_word(Word::GuiClosed as usize);
     }
 
+    /// The flags of every `params.rescan` since the last take of them, cleared. Not a take of the notices: the wake
+    /// that is due once until then is not due again.
+    pub(crate) fn take_params(&self) -> ParamRescan {
+        ParamRescan::from_bits_retain(self.notifier.take_word(Word::Params as usize))
+    }
+
     /// Everything raised since the last take, cleared; an owed callback is named and stays owed.
     pub(crate) fn take(&self) -> Notices {
         self.notifier.begin_take();
@@ -188,7 +194,7 @@ impl PendingNotices {
             changed: Changed::from_bits_retain(word(Word::Changed)),
             audio_ports: AudioPortsRescan::from_bits_retain(word(Word::AudioPorts)),
             note_ports: NotePortsRescan::from_bits_retain(word(Word::NotePorts)),
-            params: ParamRescan::from_bits_retain(word(Word::Params)),
+            params: self.take_params(),
             suggest_page: word(Word::SuggestPage).checked_sub(1).and_then(Id::new),
         }
     }
