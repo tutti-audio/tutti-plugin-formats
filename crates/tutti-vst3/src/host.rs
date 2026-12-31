@@ -18,6 +18,7 @@ use crate::id::{ProgramListId, UnitId};
 use crate::plugin::InstanceId;
 
 pub(crate) type Notify = Arc<dyn Fn(InstanceId) + Send + Sync>;
+pub(crate) type EditStamp = Arc<dyn Fn(InstanceId) -> u64 + Send + Sync>;
 pub(crate) type GuiHost = Rc<RefCell<dyn HostGui>>;
 pub(crate) type MenuHost = Rc<RefCell<dyn HostContextMenu>>;
 
@@ -155,6 +156,7 @@ pub const DEFAULT_EDIT_CAPACITY: usize = 16;
 pub struct Host {
     pub(crate) name: String,
     pub(crate) notify: Option<Notify>,
+    pub(crate) edit_stamp: Option<EditStamp>,
     pub(crate) command_capacity: usize,
     pub(crate) edit_capacity: usize,
     pub(crate) extensions: HostExtensions,
@@ -185,6 +187,7 @@ impl Host {
         Ok(Host {
             name: name.to_owned(),
             notify: None,
+            edit_stamp: None,
             command_capacity: DEFAULT_COMMAND_CAPACITY,
             edit_capacity: DEFAULT_EDIT_CAPACITY,
             extensions: HostExtensions::empty(),
@@ -213,6 +216,30 @@ impl Host {
     #[must_use]
     pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
         self.notify = Some(Arc::new(f));
+        self
+    }
+
+    /// Sets a function that stamps each parameter edit as the plugin makes it.
+    ///
+    /// Your app reads edits later than the plugin makes them, so the read does not say whether an
+    /// edit came before or after something your app did itself. `f` is called with the plugin's id
+    /// when the plugin makes an edit, and what it returns is kept with the edited value:
+    /// [`Edits::stamped`](crate::Edits::stamped) gives it back. If your app draws the stamp from
+    /// the count it also draws from for its own changes, the two are in order. The number means
+    /// nothing to the host. Of several edits of one parameter, the value and the stamp are the
+    /// last one's.
+    ///
+    /// `f` runs inside the plugin's `performEdit`, on whatever thread the plugin calls it from (a
+    /// realtime one is refused before `f`), under a lock of the plugin's. So it must not call
+    /// back into the instance, and must do nothing slow: draw from an atomic, do not allocate or
+    /// wait. A panic in it is caught and counted in [`Counts::panics`](crate::Counts::panics), and
+    /// the edit has no stamp.
+    #[must_use]
+    pub fn with_edit_stamp(
+        mut self,
+        f: impl Fn(InstanceId) -> u64 + Send + Sync + 'static,
+    ) -> Host {
+        self.edit_stamp = Some(Arc::new(f));
         self
     }
 
