@@ -17,7 +17,7 @@ use tutti_rt_scope::RealtimeScope;
 use tutti_units::Losses;
 
 use crate::ext::gui::ViewRect;
-use crate::host::{Changed, Notices, Notify, RestartFlags};
+use crate::host::{Changed, EditStamp, Notices, Notify, RestartFlags};
 use crate::id::UnitId;
 use crate::notifier::Notifier;
 use crate::parking::Lot;
@@ -48,6 +48,7 @@ pub(crate) struct RealtimeTotals {
 pub(crate) struct HostState {
     pub(crate) id: InstanceId,
     notify: Option<Notify>,
+    edit_stamp: Option<EditStamp>,
     pub(crate) threads: Threads,
     pub(crate) notices: PendingNotices,
     pub(crate) panics: Panics,
@@ -62,10 +63,16 @@ pub(crate) struct HostState {
 }
 
 impl HostState {
-    pub(crate) fn new(id: InstanceId, main: MainThreadId, notify: Option<Notify>) -> Self {
+    pub(crate) fn new(
+        id: InstanceId,
+        main: MainThreadId,
+        notify: Option<Notify>,
+        edit_stamp: Option<EditStamp>,
+    ) -> Self {
         Self {
             id,
             notify,
+            edit_stamp,
             threads: Threads::new(main),
             notices: PendingNotices::new(),
             panics: Panics::new(),
@@ -106,6 +113,12 @@ impl HostState {
         if let Some(notify) = &self.notify {
             self.guarded((), || notify(self.id));
         }
+    }
+
+    /// The stamp of an edit made now: what the app's `edit_stamp` function returns, if it has one.
+    pub(crate) fn edit_stamp(&self) -> Option<u64> {
+        let stamp = self.edit_stamp.as_ref()?;
+        self.guarded(None, || Some(stamp(self.id)))
     }
 
     /// Counts a call from the wrong thread.
@@ -419,7 +432,7 @@ mod tests {
     fn host_state() -> HostState {
         // SAFETY: a test thread stands in for the main thread; nothing here needs the real one.
         let main = unsafe { tutti_rt_main_thread::MainThreadMarker::new_unchecked() }.thread();
-        HostState::new(InstanceId::next(), main, None)
+        HostState::new(InstanceId::next(), main, None, None)
     }
 
     /// The refused calls and panics counted off the realtime threads.

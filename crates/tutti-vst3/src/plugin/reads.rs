@@ -248,15 +248,26 @@ pub struct Counts {
 /// [`Plugin::take_edits`].
 #[derive(Clone)]
 pub struct Edits<'a> {
-    items: std::vec::IntoIter<(u32, f64)>,
+    items: std::vec::IntoIter<(u32, f64, Option<u64>)>,
     _plugin: PhantomData<&'a mut ()>,
+}
+
+impl<'a> Edits<'a> {
+    /// Returns the edits as `(id, value, stamp)`. The stamp is what the function given to
+    /// [`Host::with_edit_stamp`](crate::Host::with_edit_stamp) returned as the plugin made the
+    /// edit, and `None` where the host has no such function.
+    pub fn stamped(self) -> impl ExactSizeIterator<Item = (ParamId, Normalized, Option<u64>)> + 'a {
+        // A value out of range is refused when it is made, so the clamp changes nothing.
+        self.items
+            .map(|(id, value, stamp)| (ParamId::new(id), Normalized::clamped(value), stamp))
+    }
 }
 
 impl Iterator for Edits<'_> {
     type Item = (ParamId, Normalized);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let (id, value) = self.items.next()?;
+        let (id, value, _) = self.items.next()?;
         Some((ParamId::new(id), Normalized::new(value)?))
     }
 

@@ -1,6 +1,9 @@
 //! What a plugin may call on the host: the component handler, the host context and the connection, from the
 //! main thread and from another one.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use tutti_param::ParamId;
 use tutti_units::{Losses, Normalized};
 use tutti_vst3::{
@@ -95,6 +98,54 @@ fn a_gesture_is_begin_edit_the_edits_and_end_edit_in_order() {
     );
     assert_eq!(plugin.take_edits().len(), 0, "a take clears them");
     assert_eq!(plugin.counts().edits_lost, Losses::default());
+}
+
+#[test]
+fn an_edit_is_kept_with_what_the_hosts_stamp_returned_as_it_was_made() {
+    let lib = Lib::new();
+    let count = Arc::new(AtomicU64::new(0));
+    let host = Host::new(marker(), "tests").unwrap().with_edit_stamp({
+        let count = Arc::clone(&count);
+        move |_| count.fetch_add(1, Ordering::Relaxed) + 1
+    });
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    let perform = |value| {
+        let (answer, _) = lib.host_call(host_call::PERFORM_EDIT, i64::from(GAIN), value);
+        assert_eq!(answer, kResultOk);
+    };
+    perform(0.25);
+    perform(0.5);
+    // The app's own change, between the plugin's edit and the app's read of it.
+    let between = count.fetch_add(1, Ordering::Relaxed) + 1;
+    let edits: Vec<_> = plugin.take_edits().stamped().collect();
+    assert_eq!(
+        edits,
+        [(ParamId::new(GAIN), Normalized::new(0.5).unwrap(), Some(2))],
+        "the last value, with its own stamp"
+    );
+    assert!(Some(between) > edits[0].2);
+}
+
+#[test]
+fn an_edit_has_no_stamp_without_a_stamp_function_or_when_it_panics() {
+    let (lib, mut plugin) = plain();
+    let perform = |lib: &Lib| {
+        let (answer, _) = lib.host_call(host_call::PERFORM_EDIT, i64::from(GAIN), 0.5);
+        assert_eq!(answer, kResultOk);
+    };
+    perform(&lib);
+    let stamps: Vec<_> = plugin.take_edits().stamped().map(|edit| edit.2).collect();
+    assert_eq!(stamps, [None]);
+
+    let lib = Lib::new();
+    let host = Host::new(marker(), "tests")
+        .unwrap()
+        .with_edit_stamp(|_| panic!("the test's stamp panics"));
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    perform(&lib);
+    let stamps: Vec<_> = plugin.take_edits().stamped().map(|edit| edit.2).collect();
+    assert_eq!(stamps, [None]);
+    assert_eq!(plugin.counts().panics, 1);
 }
 
 #[test]

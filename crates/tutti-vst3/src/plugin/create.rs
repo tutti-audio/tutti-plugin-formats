@@ -133,6 +133,7 @@ pub(crate) fn create(
         InstanceId::next(),
         factory.main.thread(),
         host.notify.clone(),
+        host.edit_stamp.clone(),
     ));
     factory.module.data.adopt(Arc::clone(&host_state.lot));
     let component = factory.raw_create::<IComponent>(class)?;

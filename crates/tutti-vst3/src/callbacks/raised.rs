@@ -43,6 +43,8 @@ fn side(event: &HostEvent) -> Side {
 #[derive(Clone, Copy)]
 struct Edited {
     value: f64,
+    /// What [`Host::with_edit_stamp`](crate::Host::with_edit_stamp)'s function returned for it.
+    stamp: Option<u64>,
     /// The take gives it once [`Raised::reads`] has reached this. An edit from another thread of
     /// the plugin's waits for one more read, so the commands before it can have been read.
     after: u64,
@@ -132,6 +134,7 @@ impl Raised {
         let in_range = (0.0..=1.0).contains(&value);
         let edited = Some(Edited {
             value,
+            stamp: host_state.edit_stamp(),
             after: self.reads + u64::from(!host_state.threads.main.is_current()),
         });
         let first = match self.edit_ids.binary_search(&id) {
@@ -167,9 +170,9 @@ impl Raised {
         command
     }
 
-    /// The ready edits since the last take, as `(id, value)` in id order, cleared. The others wait
+    /// The ready edits since the last take, as `(id, value, stamp)` in id order, cleared. The others wait
     /// for the commands before them, which the next [`pop_command`](Self::pop_command) gives.
-    pub(crate) fn take_edits(&mut self, host_state: &HostState) -> Vec<(u32, f64)> {
+    pub(crate) fn take_edits(&mut self, host_state: &HostState) -> Vec<(u32, f64, Option<u64>)> {
         let mut out = Vec::with_capacity(self.edited.len());
         self.edited.sort_unstable();
         self.edited.retain(|&id| {
@@ -178,7 +181,7 @@ impl Raised {
             };
             match self.edit_values[at].take_if(|edited| edited.after <= self.reads) {
                 Some(edited) => {
-                    out.push((id, edited.value));
+                    out.push((id, edited.value, edited.stamp));
                     false
                 }
                 None => true,
