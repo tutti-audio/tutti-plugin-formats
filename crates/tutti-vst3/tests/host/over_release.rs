@@ -400,6 +400,9 @@ fn a_reference_taken_past_the_plugins_end_keeps_the_objects_valid() {
         lib,
     } = retaining_rig();
     assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
+    // Keeps the module loaded past the plugin: once it is gone no plugin code runs, and the host
+    // frees what was lent.
+    let _module = lib.open();
     drop(plugin);
     drop(processor);
     // The component is gone and released its own references; the held one is why this memory is still there.

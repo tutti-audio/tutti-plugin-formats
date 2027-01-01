@@ -1,14 +1,67 @@
 //! What a plugin's life leaves allocated once it and its processor are gone, in every order of the
-//! two. Bytes are counted over the whole process, which holds one test under nextest.
+//! two. Bytes are counted over the whole process, so this binary has one test: nothing else may
+//! allocate while it counts, under `cargo test` as under nextest.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tutti_vst3::{Active, Plugin, Processor};
-use tutti_vst3_test_plugin::GAIN_CLASS;
+use tutti_vst3_test_plugin::{GAIN_CLASS, ext};
 
-use crate::alloc_count::live_bytes;
+use crate::blocks::{GAIN, Io, Opts, point, queue};
 use crate::fixture::*;
+
+#[allow(
+    dead_code,
+    reason = "shared with the `host` tests, which use all of it"
+)]
+#[path = "../host/blocks.rs"]
+mod blocks;
+#[allow(
+    dead_code,
+    reason = "shared with the `host` tests, which use all of it"
+)]
+#[path = "../host/fixture.rs"]
+mod fixture;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// The system's allocator, counting the bytes allocated and not yet freed on every thread.
+struct Live;
+
+// SAFETY: every call is forwarded to `System`, which upholds `GlobalAlloc`'s contract.
+unsafe impl GlobalAlloc for Live {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size(), Ordering::SeqCst);
+        // SAFETY: the caller's contract is `System`'s.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
+        // SAFETY: the caller's contract is `System`'s.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size(), Ordering::SeqCst);
+        // SAFETY: the caller's contract is `System`'s.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        LIVE.fetch_add(new_size, Ordering::SeqCst);
+        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
+        // SAFETY: the caller's contract is `System`'s.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Live = Live;
+
+fn live_bytes() -> usize {
+    LIVE.load(Ordering::SeqCst)
+}
 
 /// The lives before the first count: what the binding keeps once, such as its tables, is there
 /// after them.
@@ -95,10 +148,8 @@ fn left_by(mut life: impl FnMut()) -> usize {
     live_bytes().saturating_sub(before)
 }
 
-#[test]
-fn a_life_leaves_nothing_in_any_order_of_plugin_and_processor() {
+fn in_any_order_of_plugin_and_processor(failed: &mut Vec<String>) {
     let lib = Lib::new();
-    let mut failed = Vec::new();
     for (name, end) in ENDS {
         let left = left_by(|| {
             let (plugin, processor) = activated(&lib);
@@ -109,15 +160,12 @@ fn a_life_leaves_nothing_in_any_order_of_plugin_and_processor() {
             failed.push(format!("{name}: {left} bytes after {LIVES} lives"));
         }
     }
-    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 // With another instance the module stays loaded, and a plugin may still hold an object it was lent:
 // each life's set waits for the module. Once the module is gone, nothing is left.
-#[test]
-fn lives_beside_another_instance_leave_nothing_once_the_module_is_gone() {
+fn beside_another_instance(failed: &mut Vec<String>) {
     let lib = Lib::new();
-    let mut failed = Vec::new();
     for (name, end) in ENDS {
         let left = left_by(|| {
             let keeper = activated(&lib);
@@ -129,14 +177,14 @@ fn lives_beside_another_instance_leave_nothing_once_the_module_is_gone() {
             lib.records();
         });
         if left > SLACK {
-            failed.push(format!("{name}: {left} bytes after {LIVES} lives"));
+            failed.push(format!(
+                "beside another, {name}: {left} bytes after {LIVES} lives"
+            ));
         }
     }
-    assert!(failed.is_empty(), "{failed:#?}");
 }
 
-#[test]
-fn a_processor_that_outlives_the_last_instance_of_its_module_leaves_nothing() {
+fn two_processors_after_the_last_instance(failed: &mut Vec<String>) {
     let lib = Lib::new();
     let left = left_by(|| {
         let (first, old) = activated(&lib);
@@ -148,14 +196,17 @@ fn a_processor_that_outlives_the_last_instance_of_its_module_leaves_nothing() {
         drop(old);
         lib.records();
     });
-    assert!(left <= SLACK, "{left} bytes after {LIVES} lives");
+    if left > SLACK {
+        failed.push(format!(
+            "two processors after the last instance: {left} bytes"
+        ));
+    }
 }
 
 // The drop of the processor and the end of the module run at once: the set is either parked before
 // the lot closes, and freed with it, or finds it closed. Every other run holds the processor back, so
 // that the module tends to end first.
-#[test]
-fn a_processor_dropped_while_the_module_ends_leaves_nothing() {
+fn while_the_module_ends(failed: &mut Vec<String>) {
     let lib = Lib::new();
     let left = left_by(|| {
         for run in 0..10 {
@@ -175,5 +226,58 @@ fn a_processor_dropped_while_the_module_ends_leaves_nothing() {
             lib.records();
         }
     });
-    assert!(left <= SLACK, "{left} bytes after {LIVES} rounds of 10");
+    if left > SLACK {
+        failed.push(format!("dropped while the module ends: {left} bytes"));
+    }
+}
+
+// A plugin that keeps a counted reference to each list and queue of its block: the set may not be
+// reused, and goes with the module all the same.
+fn with_the_lists_kept_by_the_plugin(failed: &mut Vec<String>) {
+    let lib = Lib::new();
+    lib.set_exts(ext::CONNECTION_POINT | ext::RETAIN);
+    for processor_first in [false, true] {
+        let left = left_by(|| {
+            let (mut plugin, mut processor) = activated(&lib);
+            let mut io = Io::<f32>::new(FRAMES);
+            let changes = [point(0, 0.25)];
+            let queues = [queue(GAIN, &changes)];
+            let mut audio = plugin
+                .enter_on_main_thread(&mut processor)
+                .expect("enter")
+                .0;
+            audio.start_processing().expect("start");
+            let opts = Opts {
+                changes: &queues,
+                ..Opts::default()
+            };
+            blocks::gain(&mut audio, &mut io, opts).expect("a block");
+            drop(audio);
+            assert!(lib.hold_kept() > 0, "nothing was kept");
+            if processor_first {
+                drop(processor);
+                drop(plugin);
+            } else {
+                drop(plugin);
+                drop(processor);
+            }
+            lib.records();
+        });
+        if left > SLACK {
+            failed.push(format!(
+                "kept lists, processor first {processor_first}: {left} bytes after {LIVES} lives"
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_life_leaves_nothing_once_its_module_is_gone() {
+    let mut failed = Vec::new();
+    in_any_order_of_plugin_and_processor(&mut failed);
+    beside_another_instance(&mut failed);
+    two_processors_after_the_last_instance(&mut failed);
+    while_the_module_ends(&mut failed);
+    with_the_lists_kept_by_the_plugin(&mut failed);
+    assert!(failed.is_empty(), "{failed:#?}");
 }

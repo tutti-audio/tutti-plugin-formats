@@ -12,11 +12,11 @@
 //! module's last holder drops, after the exit hook has run and the library is unloaded, no plugin
 //! code is left to reach the objects and the module closes the lot, which frees them. An owner that
 //! comes after that, such as a `Processor` dropped after its plugin, finds the lot closed: a closed
-//! lot takes nothing more, and the object ends as one with no lot does (see [`retire`]). A parked
-//! object may hold its plugin's state, and so the lot itself, so one parked after the close would
-//! never be freed.
+//! lot takes nothing more, and the object is dropped there, whatever its [`Fate`]: as for those the
+//! close frees, no plugin code is left to reach it. A parked object may hold its plugin's state, and
+//! so the lot itself, so one parked after the close, or forgotten then, would never be freed.
 //!
-//! So a reusable object is freed by whoever comes last, the module or its owner, on that caller's
+//! So an object is freed by whoever comes last, the module or its owner, on that caller's
 //! thread. Neither is the audio thread: an owner that a `Processor` holds goes when the `Processor`
 //! is dropped, which is for a control thread (see [`Processor`](crate::Processor)).
 //!
@@ -131,18 +131,18 @@ impl Lot {
     }
 }
 
-/// Ends the life of a lent object by its `fate`: parked in `lot`. With no lot (an object lent
-/// outside a plugin, or one whose lot is closed) a reusable object is dropped, as no plugin can
-/// reach it, and a kept one is never freed.
+/// Ends the life of a lent object by its `fate`: parked in `lot`. If the lot is closed the object
+/// is dropped, kept or not: the module is gone, and no plugin code can reach it. With no lot (an
+/// object lent outside a plugin) a reusable object is dropped, as no plugin can reach it, and a
+/// kept one is never freed.
 pub(crate) fn retire<T: Any + Send>(lot: Option<&Lot>, object: T, fate: Fate) {
-    let object = match lot {
-        Some(lot) => match lot.park(object, fate == Fate::Reusable) {
-            Ok(()) => return,
+    if let Some(lot) = lot {
+        if let Err(object) = lot.park(object, fate == Fate::Reusable) {
             // Outside the lot's lock: what the object holds may reach the lot as it goes.
-            Err(object) => object,
-        },
-        None => object,
-    };
+            drop(object);
+        }
+        return;
+    }
     match fate {
         Fate::Reusable => drop(object),
         Fate::Kept => std::mem::forget(object),
@@ -166,12 +166,11 @@ mod tests {
         assert_eq!((lot.len(), Arc::strong_count(&object)), (0, 1));
         retire(Some(&lot), Arc::clone(&object), Fate::Reusable);
         assert_eq!((lot.len(), Arc::strong_count(&object)), (0, 1), "dropped");
-        // One the plugin still holds stays allocated, as one with no lot does.
         retire(Some(&lot), Arc::clone(&object), Fate::Kept);
         assert_eq!(
             (lot.len(), Arc::strong_count(&object)),
-            (0, 2),
-            "never freed"
+            (0, 1),
+            "dropped too"
         );
         assert!(lot.take::<Arc<()>>().is_none());
     }
