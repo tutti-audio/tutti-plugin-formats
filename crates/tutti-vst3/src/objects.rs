@@ -25,7 +25,7 @@ use crate::events::Event as PubEvent;
 use crate::events::codec::{self, Arena, Payload, PlainEvent, Refusal};
 use crate::host_state::HostState;
 use crate::param_changes::ParamQueue;
-use crate::parking::{Fate, retire, standing};
+use crate::parking::{Fate, Lent, retire, standing};
 use crate::process::{OutChanges, OutEvents};
 use crate::role_token::BlockOpen;
 
@@ -525,8 +525,8 @@ pub(crate) struct Bundle {
 /// A plugin may keep a pointer to an object past its block, with or without a count. The set is
 /// parked, inert (outside a block every method answers a refusal), in the plugin's lot, never freed
 /// while the module lives. If every object's count is at the owner's the next activation of the
-/// same shape takes the set back; if one is above it the set is kept until the module unloads and
-/// never reused.
+/// same shape takes the set back; if one is above it the set is never reused, and never freed while
+/// that count is held.
 ///
 /// What is parked is the objects and the input arena, which an input event's data points into. The
 /// arrays the objects held, which are nearly all of a set's memory, are freed as it is parked and
@@ -551,8 +551,7 @@ impl Drop for Scratch {
             // Here and on no audio thread: a scratch goes with its activation, which is dropped
             // where the `Processor` is.
             bundle.free_arrays();
-            let fate = bundle.fate();
-            retire(Some(&self.host_state.lot), bundle, fate);
+            retire(Some(&self.host_state.lot), bundle);
         }
     }
 }
@@ -585,7 +584,7 @@ impl Scratch {
     }
 }
 
-impl Bundle {
+impl Lent for Bundle {
     /// The worst fate of the set's objects: one held part keeps the whole set.
     fn fate(&self) -> Fate {
         let queues_in = self.in_changes.queues.iter().map(standing);
@@ -601,7 +600,9 @@ impl Bundle {
         .chain(queues_out)
         .fold(Fate::Reusable, Fate::and)
     }
+}
 
+impl Bundle {
     /// Frees the arrays of the objects, which stay. The gate is closed for good, until the set is
     /// taken back: every method is refused before it reaches an array.
     fn free_arrays(&self) {

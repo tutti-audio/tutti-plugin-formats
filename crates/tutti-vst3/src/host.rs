@@ -212,6 +212,16 @@ impl Host {
     /// it must not allocate, lock or wait: unpark a thread, or write an eventfd. A panic in `f` is
     /// caught and counted in [`Counts::panics`](crate::Counts::panics).
     ///
+    /// Once the plugin has ended (its drop, or [`Plugin::close`](crate::Plugin::close), has
+    /// returned), `f` is not called for it again, whatever the plugin does with what it kept.
+    ///
+    /// **Do not wait for `f`, or what it captured, to be dropped** as a sign that a plugin has
+    /// ended: that drop or `close` returning is the sign. While a plugin holds a count on an object
+    /// it was lent, such as the editor's frame or a context menu, also after its end, that object is
+    /// never freed and neither is `f`, so a captured channel sender never disconnects and a captured
+    /// [`Arc`](std::sync::Arc) keeps its count
+    /// ([`Counts`](crate::Counts#objects-lent-to-a-plugin)).
+    ///
     /// See [`Host`] for an example.
     #[must_use]
     pub fn with_notify(mut self, f: impl Fn(InstanceId) + Send + Sync + 'static) -> Host {
@@ -234,6 +244,9 @@ impl Host {
     /// back into the instance, and must do nothing slow: draw from an atomic, do not allocate or
     /// wait. A panic in it is caught and counted in [`Counts::panics`](crate::Counts::panics), and
     /// the edit has no stamp.
+    ///
+    /// As with [`with_notify`](Self::with_notify), `f` is not called once the plugin has ended, and
+    /// is not dropped while the plugin holds a count on an object it was lent.
     #[must_use]
     pub fn with_edit_stamp(
         mut self,

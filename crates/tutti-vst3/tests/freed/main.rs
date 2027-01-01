@@ -231,41 +231,62 @@ fn while_the_module_ends(failed: &mut Vec<String>) {
     }
 }
 
-// A plugin that keeps a counted reference to each list and queue of its block: the set may not be
-// reused, and goes with the module all the same.
+/// A life in which the plugin keeps a counted reference to each list and queue of its block.
+fn a_life_that_keeps_the_lists(lib: &Lib, processor_first: bool) {
+    let (mut plugin, mut processor) = activated(lib);
+    let mut io = Io::<f32>::new(FRAMES);
+    let changes = [point(0, 0.25)];
+    let queues = [queue(GAIN, &changes)];
+    let mut audio = plugin
+        .enter_on_main_thread(&mut processor)
+        .expect("enter")
+        .0;
+    audio.start_processing().expect("start");
+    let opts = Opts {
+        changes: &queues,
+        ..Opts::default()
+    };
+    blocks::gain(&mut audio, &mut io, opts).expect("a block");
+    drop(audio);
+    assert!(lib.hold_kept() > 0, "nothing was kept");
+    if processor_first {
+        drop(processor);
+        drop(plugin);
+    } else {
+        drop(plugin);
+        drop(processor);
+    }
+    lib.records();
+}
+
+// A set the plugin holds a count on is never freed, and it is all that is left: not the set of
+// another instance, what else is parked in a lot, or the module's state.
 fn with_the_lists_kept_by_the_plugin(failed: &mut Vec<String>) {
+    const LIMIT: usize = 64 * 1024;
     let lib = Lib::new();
     lib.set_exts(ext::CONNECTION_POINT | ext::RETAIN);
     for processor_first in [false, true] {
-        let left = left_by(|| {
-            let (mut plugin, mut processor) = activated(&lib);
-            let mut io = Io::<f32>::new(FRAMES);
-            let changes = [point(0, 0.25)];
-            let queues = [queue(GAIN, &changes)];
-            let mut audio = plugin
-                .enter_on_main_thread(&mut processor)
-                .expect("enter")
-                .0;
-            audio.start_processing().expect("start");
-            let opts = Opts {
-                changes: &queues,
-                ..Opts::default()
-            };
-            blocks::gain(&mut audio, &mut io, opts).expect("a block");
-            drop(audio);
-            assert!(lib.hold_kept() > 0, "nothing was kept");
-            if processor_first {
-                drop(processor);
-                drop(plugin);
-            } else {
-                drop(plugin);
-                drop(processor);
-            }
-            lib.records();
+        let alone = left_by(|| a_life_that_keeps_the_lists(&lib, processor_first));
+        let among_others = left_by(|| {
+            let (mut other, processor) = activated(&lib);
+            other
+                .state()
+                .save_component(&mut Vec::new())
+                .expect("save the state");
+            a_life_that_keeps_the_lists(&lib, processor_first);
+            drop(processor);
+            drop(other);
         });
-        if left > SLACK {
+        let order = format!("kept lists, processor first {processor_first}");
+        if alone == 0 {
+            failed.push(format!("{order}: a held set was freed"));
+        }
+        if alone / LIVES > LIMIT {
+            failed.push(format!("{order}: {} bytes a life", alone / LIVES));
+        }
+        if among_others > alone + SLACK {
             failed.push(format!(
-                "kept lists, processor first {processor_first}: {left} bytes after {LIVES} lives"
+                "{order}: {among_others} bytes beside another instance, {alone} alone"
             ));
         }
     }

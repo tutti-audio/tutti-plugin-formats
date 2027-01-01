@@ -7,8 +7,9 @@
 //! the plugin is terminated, when the plugin is dropped. Ending takes the builder, the host's items
 //! and the plugin's targets out of the menu on the main thread (when a call runs inside the menu,
 //! as it returns), so they drop there; an ended menu answers `kResultFalse` and touches nothing. An
-//! ended menu is never freed before the module unloads. One whose count is at the registry's own is
-//! armed again for the next request (the count is evidence, not proof: a stale reference then
+//! ended menu is never freed before the module unloads, nor while the plugin holds a count on it.
+//! One whose count is at the registry's own is armed again for the next request (the count is
+//! evidence, not proof: a stale reference then
 //! reaches a live menu, never freed memory); one the plugin still holds stays registered, and is
 //! parked for good when the plugin ends.
 //!
@@ -42,7 +43,7 @@ use crate::error::{Call, Error, ErrorKind};
 use crate::ext::context_menu::{ContextMenuItem, HostMenu, ItemFlags, MAX_ITEMS, MAX_MENUS, Popup};
 use crate::host_state::HostState;
 use crate::main_cell::MainCell;
-use crate::parking::{retire, standing};
+use crate::parking::{LentClass, retire};
 use crate::text::{to_string128, utf16};
 use crate::tresult::only_ok;
 
@@ -93,6 +94,8 @@ pub(crate) struct Menu {
     owner: Weak<MainCell<MainState>>,
     state: MainCell<MenuState>,
 }
+
+impl LentClass for Menu {}
 
 impl Class for Menu {
     type Interfaces = (IContextMenu, IContextMenuTarget);
@@ -428,8 +431,7 @@ impl Registry {
         while at < self.menus.len() {
             if self.menus[at].ref_count() <= 1 && self.menus[at].end_here() {
                 let menu = self.menus.swap_remove(at);
-                let fate = standing(&menu);
-                retire(Some(&host_state.lot), menu, fate);
+                retire(Some(&host_state.lot), menu);
             } else {
                 at += 1;
             }
@@ -442,8 +444,7 @@ impl Registry {
             Some(parked) => match parked.rearm(state) {
                 Ok(()) => parked,
                 Err(state) => {
-                    let fate = standing(&parked);
-                    retire(Some(&host_state.lot), parked, fate);
+                    retire(Some(&host_state.lot), parked);
                     Menu::new(host_state, main, owner, state)
                 }
             },
@@ -538,8 +539,7 @@ impl Registry {
         drop(self.waiting.take());
         for menu in self.menus.drain(..) {
             menu.end(main);
-            let fate = standing(&menu);
-            retire(Some(&host_state.lot), menu, fate);
+            retire(Some(&host_state.lot), menu);
         }
     }
 }

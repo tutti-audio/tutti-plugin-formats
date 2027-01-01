@@ -7,7 +7,7 @@
 //! retires it by its count (`parking.rs`): never freed while the module lives, since a thread of
 //! the plugin may be inside `resizeView` as the view ends. At the owner's count (never touched, or
 //! `setFrame(nullptr)` released it) it is parked for the next view to take back; still in use,
-//! parked until the module unloads and never reused.
+//! never reused, and never freed while that count is held.
 //!
 //! `resizeView` runs on the main thread inside the plugin's call (from `attached`, from `onSize`,
 //! or from the plugin's own UI event). Its order is the SDK's `editorhost.cpp:396-419`: the view
@@ -35,6 +35,7 @@ use crate::host::GuiHost;
 use crate::host_run_loop::{Registrar, RegistrarCell};
 use crate::host_state::HostState;
 use crate::main_cell::MainCell;
+use crate::parking::LentClass;
 use crate::tresult::{Reading, read};
 
 /// What only the main thread touches of a frame: the view it is for, and the app's answer.
@@ -174,6 +175,8 @@ unsafe fn resize(
     }
     kResultOk
 }
+
+impl LentClass for Frame {}
 
 impl IPlugFrameTrait for Frame {
     unsafe fn resizeView(&self, view: *mut IPlugView, new_size: *mut RawRect) -> tresult {

@@ -484,22 +484,27 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
 
 #[test]
 fn a_reference_taken_past_the_plugins_end_keeps_the_objects_valid() {
-    let Rig {
-        processor,
-        plugin,
-        lib,
-    } = retaining_rig();
-    assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
-    // Keeps the module loaded past the plugin: once it is gone no plugin code runs, and the host
-    // frees what was lent.
-    let _module = lib.open();
-    drop(plugin);
-    drop(processor);
-    // The component is gone and released its own references; the held one is why this memory is still there.
-    for call in [retained::IN_CHANGES_COUNT, retained::OUT_EVENTS_COUNT] {
-        let (answer, _) = lib.retained_call(call, 0);
-        assert_eq!(answer, 0, "call {call}");
+    for processor_first in [false, true] {
+        let Rig {
+            processor,
+            plugin,
+            lib,
+        } = retaining_rig();
+        assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
+        if processor_first {
+            drop(processor);
+            drop(plugin);
+        } else {
+            drop(plugin);
+            drop(processor);
+        }
+        // The component is gone and released its own references, and so is the module; the held
+        // one is why this memory is still there.
+        for call in [retained::IN_CHANGES_COUNT, retained::OUT_EVENTS_COUNT] {
+            let (answer, _) = lib.retained_call(call, 0);
+            assert_eq!(answer, 0, "call {call}, processor first {processor_first}");
+        }
+        let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
+        assert_eq!(id as u32, u32::MAX, "processor first {processor_first}");
     }
-    let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
-    assert_eq!(id as u32, u32::MAX);
 }

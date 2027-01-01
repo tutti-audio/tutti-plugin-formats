@@ -148,7 +148,8 @@ impl<S: State> Plugin<S> {
 ///
 /// A plugin may keep a pointer to an object it was lent, `addRef` it and keep it, release it once
 /// too often, or call it from any thread long after the call it was lent in. So the binding never
-/// frees an object it lent while the plugin's module lives. The objects are a state stream and its
+/// frees an object it lent while the plugin's module has a user, and never one the plugin holds a
+/// count on. The objects are a state stream and its
 /// attribute list, a message and its attribute list, the event and parameter-change lists of a
 /// block, the editor's frame and a context menu.
 ///
@@ -157,9 +158,17 @@ impl<S: State> Plugin<S> {
 /// back and uses it again, so these count once per kind (the process
 /// lists once per distinct capacity). If the count is higher, the plugin still
 /// has it, and it is never used again: one is parked for each object the plugin keeps,
-/// so their number is bounded by what the plugin itself keeps. The parked
-/// objects are freed when the plugin's [`Module`] has no user left, after its exit hook has run and
-/// the library is unloaded.
+/// so their number is bounded by what the plugin itself keeps. When the plugin's [`Module`] has no
+/// user left, after its exit hook has run and the library is unloaded, the parked objects the plugin
+/// holds no count on are freed.
+///
+/// One it still holds a count on is never freed: a counted reference means alive, and a library
+/// often stays loaded after it is unloaded, where a static smart pointer of the plugin's releases as
+/// the app exits. It is leaked, also if the plugin releases it later, and with it the plugin's
+/// counters and your [`with_notify`](crate::Host::with_notify) and
+/// [`with_edit_stamp`](crate::Host::with_edit_stamp) functions, which are no longer called. Nothing
+/// else is leaked with it. For the block's lists, which take the most, that is the objects and the
+/// input arena of the known limit below.
 ///
 /// # Known limit
 ///
@@ -171,10 +180,12 @@ impl<S: State> Plugin<S> {
 ///
 /// [`parked_objects`](Self::parked_objects) says how many are parked now. A plugin that keeps
 /// objects, or calls them late, makes the number grow, and is worth quarantining. A use after the
-/// plugin's end reaches a live, inert object, never freed memory. The count is evidence, not proof:
-/// a stray `release` that cancelled a real reference makes a kept object look free, and that stays
-/// memory-safe, because the object is only used again, never freed. The objects that live as long
-/// as the plugin (the host context, the component handler, the connection proxies) are ordinary
+/// plugin's end of an object it holds a count on reaches a live, inert object, whenever it comes. A
+/// pointer kept without a count is good while the module has a user, and not after. The count is
+/// evidence, not proof: a stray `release` that cancelled a real reference makes a held object look
+/// free. While the module has a user it is then only used again, which is memory-safe; at the
+/// module's end it is freed. The objects that live as long as the plugin (the host context, the
+/// component handler, the connection proxies) are ordinary
 /// counted objects. A plugin that releases one more than it took frees the host's own reference,
 /// which is an accepted risk of VST 3's COM model.
 ///

@@ -110,7 +110,8 @@ impl ModuleData {
             .get_or_init(|| ComWrapper::new(FactoryContext::new()))
     }
 
-    /// Takes a plugin's lot: its parked objects are freed when the module finishes.
+    /// Takes a plugin's lot, to close it when the module finishes: what the plugin holds no count on
+    /// is freed then.
     pub(crate) fn adopt(&self, lot: Arc<Lot>) {
         let mut lots = self.lots.lock();
         // A lot nothing else holds and nothing is parked in can never be filled again.
