@@ -71,7 +71,7 @@ pub(crate) struct ModuleData {
     context: OnceLock<ComWrapper<FactoryContext>>,
     context_given: std::sync::atomic::AtomicBool,
     library: Option<Library>,
-    /// The parked-object lots of the plugins made from this module, freed after the library is
+    /// The parked-object lots of the plugins made from this module, closed after the library is
     /// unloaded.
     lots: Mutex<Vec<Arc<Lot>>>,
 }
@@ -138,7 +138,7 @@ impl ModuleData {
         drop(data.library.take());
         // No plugin code is left to reach a parked object.
         for lot in data.lots.get_mut().drain(..) {
-            lot.free();
+            lot.close();
         }
     }
 }

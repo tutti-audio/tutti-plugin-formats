@@ -10,7 +10,15 @@
 //! plugin has at most a small fixed number per kind; above it (the plugin still holds it), it is
 //! kept, never reused. A [`Lot`] belongs to the plugin's [`Module`](crate::Module): when the
 //! module's last holder drops, after the exit hook has run and the library is unloaded, no plugin
-//! code is left to reach the objects and the module frees them.
+//! code is left to reach the objects and the module closes the lot, which frees them. An owner that
+//! comes after that, such as a `Processor` dropped after its plugin, finds the lot closed: a closed
+//! lot takes nothing more, and the object ends as one with no lot does (see [`retire`]). A parked
+//! object may hold its plugin's state, and so the lot itself, so one parked after the close would
+//! never be freed.
+//!
+//! So a reusable object is freed by whoever comes last, the module or its owner, on that caller's
+//! thread. Neither is the audio thread: an owner that a `Processor` holds goes when the `Processor`
+//! is dropped, which is for a control thread (see [`Processor`](crate::Processor)).
 //!
 //! The count is evidence, not proof: a stray `release` that cancelled a real `addRef` makes a kept
 //! object look balanced. The object is never freed, only armed again, so that case stays
@@ -24,9 +32,9 @@ use tutti_vst3_sys::{Class, PinnedWrapper};
 
 /// What a plugin keeps parked: one entry per object, keyed by its type, and whether the next
 /// request of its kind may take it back.
-#[derive(Default)]
 pub(crate) struct Lot {
-    items: Mutex<Vec<Parked>>,
+    /// `None` once the lot is closed.
+    items: Mutex<Option<Vec<Parked>>>,
 }
 
 struct Parked {
@@ -71,13 +79,16 @@ pub(crate) fn standing<C: Class>(object: &PinnedWrapper<C>) -> Fate {
 
 impl Lot {
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            items: Mutex::new(Some(Vec::new())),
+        }
     }
 
     /// Takes a reusable parked `T` for which `fits` holds, to arm it again. A kept one is never
     /// taken.
     pub(crate) fn take_if<T: Any + Send>(&self, fits: impl Fn(&T) -> bool) -> Option<T> {
-        let mut items = self.items.lock();
+        let mut guard = self.items.lock();
+        let items = guard.as_mut()?;
         let at = items.iter().position(|p| {
             p.reusable
                 && p.id == TypeId::of::<T>()
@@ -92,34 +103,76 @@ impl Lot {
         self.take_if(|_: &T| true)
     }
 
-    fn park<T: Any + Send>(&self, object: T, reusable: bool) {
-        self.items.lock().push(Parked {
-            id: TypeId::of::<T>(),
-            reusable,
-            object: Box::new(object),
-        });
+    /// Parks `object`, or gives it back if the lot is closed.
+    fn park<T: Any + Send>(&self, object: T, reusable: bool) -> Result<(), T> {
+        match self.items.lock().as_mut() {
+            Some(items) => {
+                items.push(Parked {
+                    id: TypeId::of::<T>(),
+                    reusable,
+                    object: Box::new(object),
+                });
+                Ok(())
+            }
+            None => Err(object),
+        }
     }
 
     /// How many objects are parked now, reusable or kept.
     pub(crate) fn len(&self) -> usize {
-        self.items.lock().len()
+        self.items.lock().as_ref().map_or(0, Vec::len)
     }
 
-    /// Frees everything parked. The module calls this once no plugin code can run.
-    pub(crate) fn free(&self) {
-        let items = std::mem::take(&mut *self.items.lock());
+    /// Frees everything parked, and takes nothing from here on. The module calls this once no
+    /// plugin code can run.
+    pub(crate) fn close(&self) {
+        let items = self.items.lock().take();
         drop(items);
     }
 }
 
 /// Ends the life of a lent object by its `fate`: parked in `lot`. With no lot (an object lent
-/// outside a plugin) a reusable object is dropped, as no plugin can reach it, and a kept one is
-/// never freed.
+/// outside a plugin, or one whose lot is closed) a reusable object is dropped, as no plugin can
+/// reach it, and a kept one is never freed.
 pub(crate) fn retire<T: Any + Send>(lot: Option<&Lot>, object: T, fate: Fate) {
-    match (fate, lot) {
-        (Fate::Reusable, Some(lot)) => lot.park(object, true),
-        (Fate::Kept, Some(lot)) => lot.park(object, false),
-        (Fate::Reusable, None) => drop(object),
-        (Fate::Kept, None) => std::mem::forget(object),
+    let object = match lot {
+        Some(lot) => match lot.park(object, fate == Fate::Reusable) {
+            Ok(()) => return,
+            // Outside the lot's lock: what the object holds may reach the lot as it goes.
+            Err(object) => object,
+        },
+        None => object,
+    };
+    match fate {
+        Fate::Reusable => drop(object),
+        Fate::Kept => std::mem::forget(object),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Fate, Lot, retire};
+
+    #[test]
+    fn a_closed_lot_takes_nothing_more() {
+        let lot = Lot::new();
+        let object = Arc::new(());
+        retire(Some(&lot), Arc::clone(&object), Fate::Reusable);
+        retire(Some(&lot), Arc::clone(&object), Fate::Kept);
+        assert_eq!((lot.len(), Arc::strong_count(&object)), (2, 3));
+        lot.close();
+        assert_eq!((lot.len(), Arc::strong_count(&object)), (0, 1));
+        retire(Some(&lot), Arc::clone(&object), Fate::Reusable);
+        assert_eq!((lot.len(), Arc::strong_count(&object)), (0, 1), "dropped");
+        // One the plugin still holds stays allocated, as one with no lot does.
+        retire(Some(&lot), Arc::clone(&object), Fate::Kept);
+        assert_eq!(
+            (lot.len(), Arc::strong_count(&object)),
+            (0, 2),
+            "never freed"
+        );
+        assert!(lot.take::<Arc<()>>().is_none());
     }
 }

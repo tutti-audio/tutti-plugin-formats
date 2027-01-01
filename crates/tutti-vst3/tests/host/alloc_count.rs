@@ -1,7 +1,16 @@
-//! A global allocator that counts, per thread, the allocations and frees made while a flag is set.
+//! A global allocator that counts, per thread, the allocations and frees made while a flag is set, and
+//! the bytes live in the whole process.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// The bytes allocated and not yet freed, on every thread.
+pub(crate) fn live_bytes() -> usize {
+    LIVE.load(Ordering::SeqCst)
+}
 
 thread_local! {
     // Const-initialised and without destructors: reaching them allocates nothing.
@@ -23,21 +32,26 @@ fn bump(cell: &'static std::thread::LocalKey<Cell<u64>>) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump(&ALLOCS);
+        LIVE.fetch_add(layout.size(), Ordering::SeqCst);
         // SAFETY: the caller's contract is `System`'s.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         bump(&FREES);
+        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
         // SAFETY: the caller's contract is `System`'s.
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         bump(&ALLOCS);
+        LIVE.fetch_add(layout.size(), Ordering::SeqCst);
         // SAFETY: the caller's contract is `System`'s.
         unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         bump(&ALLOCS);
+        LIVE.fetch_add(new_size, Ordering::SeqCst);
+        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
         // SAFETY: the caller's contract is `System`'s.
         unsafe { System.realloc(ptr, layout, new_size) }
     }

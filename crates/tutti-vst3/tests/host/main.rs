@@ -23,6 +23,7 @@ mod docs_module;
 mod factory;
 mod faults;
 mod fixture;
+mod freed;
 mod gui;
 mod host_calls;
 mod kept;
