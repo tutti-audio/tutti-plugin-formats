@@ -62,7 +62,7 @@ known-folders = "1"
 # CLAP's C ABI.
 clap-sys = "0.6"
 # VST 3's C++ ABI: raw bindings generated from the SDK 3.8.0 headers, pinned by revision of their repository.
-tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "3f3a24bea6405b7ff3a4dc191d1a3847b2b6cafa", version = "0.1.0" }
+tutti-vst3-sys = { git = "https://github.com/tutti-audio/tutti-vst3-sys", rev = "e7f49de79888feddba53200c67462029ba5e6eda", version = "0.1.0" }
 # ARA's C ABI: raw bindings generated from the SDK 2.3 headers, pinned by revision of their repository.
 tutti-ara-sys = { git = "https://github.com/tutti-audio/tutti-ara-sys", rev = "35c620589ae9fa5c6d2be7e0dca3ec842bc85765", version = "0.1.0" }
 # Audio Units on macOS: Apple's frameworks, generated from the SDK's headers.
