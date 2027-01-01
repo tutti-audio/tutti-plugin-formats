@@ -212,8 +212,10 @@ impl Host {
     /// it must not allocate, lock or wait: unpark a thread, or write an eventfd. A panic in `f` is
     /// caught and counted in [`Counts::panics`](crate::Counts::panics).
     ///
-    /// Once the plugin has ended (its drop, or [`Plugin::close`](crate::Plugin::close), has
-    /// returned), `f` is not called for it again, whatever the plugin does with what it kept.
+    /// Once the plugin has ended ([`Plugin::close`](crate::Plugin::close) returned `Ok`, or its drop
+    /// tore it down), no call of `f` starts for it, whatever the plugin does with what it kept. One
+    /// that a thread of the plugin's own had already begun may still be running, or about to run,
+    /// as that returns.
     ///
     /// **Do not wait for `f`, or what it captured, to be dropped** as a sign that a plugin has
     /// ended: that drop or `close` returning is the sign. While a plugin holds a count on an object
@@ -245,8 +247,8 @@ impl Host {
     /// wait. A panic in it is caught and counted in [`Counts::panics`](crate::Counts::panics), and
     /// the edit has no stamp.
     ///
-    /// As with [`with_notify`](Self::with_notify), `f` is not called once the plugin has ended, and
-    /// is not dropped while the plugin holds a count on an object it was lent.
+    /// As with [`with_notify`](Self::with_notify), no call of `f` starts once the plugin has ended,
+    /// and `f` is not dropped while the plugin holds a count on an object it was lent.
     #[must_use]
     pub fn with_edit_stamp(
         mut self,
