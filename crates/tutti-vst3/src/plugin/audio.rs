@@ -347,8 +347,8 @@ impl Activation {
             wrong_thread_calls: within.wrong_thread_calls,
             panics: within.panics,
             view_resizes_lost: within.view_resizes_lost,
-            events_lost: self.refused_events.get(),
-            changes_lost: self.refused_changes.get(),
+            events_lost: since(self.refused_events.get(), self.refused_events_before),
+            changes_lost: since(self.refused_changes.get(), self.refused_changes_before),
         }
     }
 }

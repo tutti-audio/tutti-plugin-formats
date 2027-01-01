@@ -300,6 +300,57 @@ fn a_set_taken_back_carries_a_block_as_a_new_one_does() {
     assert_eq!(processor.counts().changes_lost, Losses::default());
 }
 
+/// The refusals are an activation's own, also when it takes back the set of the one before.
+#[test]
+fn a_set_taken_back_counts_nothing_of_the_activation_before() {
+    let Rig {
+        processor,
+        plugin,
+        lib,
+    } = run_one_block(0, fault::OUT_PARAM_TOO_BIG);
+    assert_eq!(processor.counts().changes_lost, Losses::refused(1));
+    let mut events_rig = rig_with_exts::<f32>(INSTRUMENT_CLASS, 0);
+    events_rig.lib.set_fault(fault::OUT_EVENT_BAD_BUS);
+    let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
+    let mut data: Vec<f32> = Vec::new();
+    let mut audio = events_rig
+        .plugin
+        .enter_on_main_thread(&mut events_rig.processor)
+        .unwrap()
+        .0;
+    audio.start_processing().unwrap();
+    Synth {
+        frames: FRAMES,
+        events: &[],
+        events_frames: None,
+        out_events: Some(&mut out_events),
+        out_changes: None,
+        out: &mut data,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    assert_eq!(
+        events_rig.processor.counts().events_lost,
+        Losses::refused(1)
+    );
+    lib.set_fault(0);
+    for (processor, plugin) in [
+        (processor, plugin),
+        (events_rig.processor, events_rig.plugin),
+    ] {
+        let plugin = plugin.deactivate().unwrap().plugin;
+        drop(processor);
+        let parked = plugin.counts().parked_objects;
+        let (input, output) = crate::fixture::capacities();
+        let (plugin, processor) = plugin.activate(input, output).unwrap();
+        assert_eq!(plugin.counts().parked_objects, parked - 1, "taken back");
+        let counts = processor.counts();
+        assert_eq!(counts.changes_lost, Losses::default());
+        assert_eq!(counts.events_lost, Losses::default());
+    }
+}
+
 /// One block with every list under `exts` and `faults`.
 fn run_one_block(exts: u32, faults: u64) -> Rig {
     let mut rig = rig_with_exts::<f32>(GAIN_CLASS, exts);
