@@ -161,6 +161,14 @@ impl<S: State> Plugin<S> {
 /// objects are freed when the plugin's [`Module`] has no user left, after its exit hook has run and
 /// the library is unloaded.
 ///
+/// # Known limit
+///
+/// While another instance of the module lives, what an ended instance parked stays. The process
+/// lists are parked without their arrays, so little of them is left: the objects, and the input
+/// events' payload arena, which is twice [`EventCapacity::raw_bytes`] and a plugin may hold a
+/// pointer into. That is about 150 KiB for each ended instance with 64 KiB of payload, and an app
+/// that keeps one instance and reloads others of its module keeps that much for each reload.
+///
 /// [`parked_objects`](Self::parked_objects) says how many are parked now. A plugin that keeps
 /// objects, or calls them late, makes the number grow, and is worth quarantining. A use after the
 /// plugin's end reaches a live, inert object, never freed memory. The count is evidence, not proof:
@@ -172,6 +180,7 @@ impl<S: State> Plugin<S> {
 ///
 /// [`ProcessorCounts`]: super::audio::ProcessorCounts
 /// [`Module`]: crate::module::Module
+/// [`EventCapacity::raw_bytes`]: crate::EventCapacity::raw_bytes
 ///
 /// Read the counts between blocks, off the audio thread.
 #[non_exhaustive]

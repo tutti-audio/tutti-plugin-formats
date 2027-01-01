@@ -527,6 +527,10 @@ pub(crate) struct Bundle {
 /// while the module lives. If every object's count is at the owner's the next activation of the
 /// same shape takes the set back; if one is above it the set is kept until the module unloads and
 /// never reused.
+///
+/// What is parked is the objects and the input arena, which an input event's data points into. The
+/// arrays the objects held, which are nearly all of a set's memory, are freed as it is parked and
+/// built again when it is taken back: a plugin gets copies of what is in them, never a pointer.
 pub(crate) struct Scratch {
     bundle: Option<Bundle>,
     host_state: Arc<HostState>,
@@ -544,6 +548,9 @@ impl std::ops::Deref for Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         if let Some(bundle) = self.bundle.take() {
+            // Here and on no audio thread: a scratch goes with its activation, which is dropped
+            // where the `Processor` is.
+            bundle.free_arrays();
             let fate = bundle.fate();
             retire(Some(&self.host_state.lot), bundle, fate);
         }
@@ -565,7 +572,10 @@ impl Scratch {
             event_out: event_out.into(),
         };
         let bundle = match host_state.lot.take_if::<Bundle>(|b| b.shape == shape) {
-            Some(parked) => parked,
+            Some(parked) => {
+                parked.build_arrays();
+                parked
+            }
             None => Bundle::build(&host_state, shape),
         };
         Self {
@@ -590,6 +600,45 @@ impl Bundle {
         .chain(queues_in)
         .chain(queues_out)
         .fold(Fate::Reusable, Fate::and)
+    }
+
+    /// Frees the arrays of the objects, which stay. The gate is closed for good, until the set is
+    /// taken back: every method is refused before it reaches an array.
+    fn free_arrays(&self) {
+        debug_assert!(!self.gate.open.get());
+        // SAFETY: the gate is closed and the role is gone, so no other reference to the cells of
+        // this set is live.
+        unsafe {
+            *self.in_events.items.get() = Vec::new();
+            let out = self.out_events.state.get();
+            out.items = Vec::new();
+            out.arena = Arena::new(0);
+            for queue in &self.in_changes.queues {
+                *queue.points.get() = Vec::new();
+            }
+            for queue in &self.out_changes.queues {
+                *queue.points.get() = Vec::new();
+            }
+        }
+    }
+
+    /// Builds again what [`free_arrays`](Self::free_arrays) freed, for the shape the set was built
+    /// for.
+    fn build_arrays(&self) {
+        let Shape { input, output, .. } = &self.shape;
+        // SAFETY: the set is taken from its lot and no block has begun: the gate is closed.
+        unsafe {
+            *self.in_events.items.get() = Vec::with_capacity(input.events.count);
+            let out = self.out_events.state.get();
+            out.items = Vec::with_capacity(output.events.count);
+            out.arena = Arena::new(output.events.raw_bytes);
+            for queue in &self.in_changes.queues {
+                *queue.points.get() = Vec::with_capacity(input.changes.points);
+            }
+            for queue in &self.out_changes.queues {
+                *queue.points.get() = Vec::with_capacity(output.changes.points);
+            }
+        }
     }
 
     fn build(host_state: &Arc<HostState>, shape: Shape) -> Self {

@@ -7,7 +7,7 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tutti_vst3::{Active, Plugin, Processor};
+use tutti_vst3::{Active, BlockCapacity, ChangeCapacity, EventCapacity, Plugin, Processor};
 use tutti_vst3_test_plugin::{GAIN_CLASS, ext};
 
 use crate::blocks::{GAIN, Io, Opts, point, queue};
@@ -271,6 +271,36 @@ fn with_the_lists_kept_by_the_plugin(failed: &mut Vec<String>) {
     }
 }
 
+// While another instance keeps the module loaded, an ended instance's set stays parked, without the
+// arrays its objects held: little is left of it, however large its blocks were. These are the sizes
+// the plugin host asks for with blocks of 4,096 frames, whose arrays are 13 MB.
+fn beside_another_instance_while_it_lives(failed: &mut Vec<String>) {
+    const LIMIT: usize = 200 * 1024;
+    let lib = Lib::new();
+    let keeper = activated(&lib);
+    let block = |points| BlockCapacity {
+        events: EventCapacity::new(2048, 64 * 1024),
+        changes: ChangeCapacity::new(128, points),
+    };
+    let left = left_by(|| {
+        let mut plugin = make(&lib, GAIN_CLASS)
+            .setup_processing::<f32>(setup())
+            .expect("set up processing");
+        plugin.activate_default_buses().expect("default buses");
+        let (plugin, processor) = plugin.activate(block(4096), block(2048)).expect("activate");
+        drop(plugin);
+        drop(processor);
+        lib.records();
+    });
+    drop(keeper);
+    if left / LIVES > LIMIT {
+        failed.push(format!(
+            "each life beside a live instance leaves {} bytes",
+            left / LIVES
+        ));
+    }
+}
+
 #[test]
 fn a_life_leaves_nothing_once_its_module_is_gone() {
     let mut failed = Vec::new();
@@ -279,5 +309,6 @@ fn a_life_leaves_nothing_once_its_module_is_gone() {
     two_processors_after_the_last_instance(&mut failed);
     while_the_module_ends(&mut failed);
     with_the_lists_kept_by_the_plugin(&mut failed);
+    beside_another_instance_while_it_lives(&mut failed);
     assert!(failed.is_empty(), "{failed:#?}");
 }
