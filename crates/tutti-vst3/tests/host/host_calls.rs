@@ -1102,3 +1102,71 @@ fn an_app_call_made_from_the_wake_of_a_host_callback_is_refused_and_counted_as_b
     let plugin = KEPT.with(|kept| kept.borrow_mut().take()).unwrap();
     assert_eq!(plugin.counts().busy_calls, 1);
 }
+
+/// A plugin that keeps the component handler past its end still reaches a live handler, and its
+/// calls reach no function of the app's.
+#[test]
+fn the_apps_functions_are_not_called_after_the_plugins_end() {
+    let lib = Lib::new();
+    let woken = Arc::new(AtomicU64::new(0));
+    let stamped = Arc::new(AtomicU64::new(0));
+    let host = host()
+        .with_extensions(HostExtensions::COMPONENT_HANDLER_2)
+        .with_notify({
+            let woken = Arc::clone(&woken);
+            move |_| {
+                woken.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+        .with_edit_stamp({
+            let stamped = Arc::clone(&stamped);
+            move |_| stamped.fetch_add(1, Ordering::Relaxed)
+        });
+    // Held, so that the plugin's code is still there to call.
+    let _module = lib.open();
+    let mut plugin = make_with(&lib, GAIN_CLASS, &host);
+    assert!(lib.hold_handler(), "the plugin has a handler");
+    // A value edit, a dirty state and a restart, each from a thread of the plugin's and from the
+    // main thread: they take different ways to the app's functions.
+    let calls = |lib: &Lib| {
+        for (kind, a, b) in [
+            (host_call::PERFORM_EDIT, i64::from(GAIN), 0.5),
+            (host_call::SET_DIRTY, 1, 0.0),
+            (
+                host_call::HANDLER_RESTART,
+                i64::from(RestartFlags::PARAM_VALUES_CHANGED.bits()),
+                0.0,
+            ),
+        ] {
+            assert_eq!(lib.host_call_elsewhere(kind, a, b).0, kResultOk, "{kind}");
+            lib.host_call(kind, a, b);
+        }
+    };
+    calls(&lib);
+    let (before_woken, before_stamped) = (
+        woken.load(Ordering::Relaxed),
+        stamped.load(Ordering::Relaxed),
+    );
+    assert!(
+        before_woken > 0,
+        "the calls wake the app while the plugin lives"
+    );
+    assert!(before_stamped > 0, "and an edit is stamped");
+    // All is taken, so the next call would wake again.
+    let _ = plugin.take_notices();
+    let _ = plugin.take_edits().count();
+    let _ = events(&mut plugin);
+    drop(plugin);
+    let (woken_at_end, stamped_at_end) = (
+        woken.load(Ordering::Relaxed),
+        stamped.load(Ordering::Relaxed),
+    );
+
+    calls(&lib);
+    assert_eq!(woken.load(Ordering::Relaxed), woken_at_end, "notify");
+    assert_eq!(
+        stamped.load(Ordering::Relaxed),
+        stamped_at_end,
+        "edit stamp"
+    );
+}

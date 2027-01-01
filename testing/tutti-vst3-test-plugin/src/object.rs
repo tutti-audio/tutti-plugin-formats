@@ -108,6 +108,8 @@ impl<I: tutti_vst3_sys::Interface> Slot<I> {
 struct Slots {
     host: Slot<FUnknown>,
     handler: Slot<IComponentHandler>,
+    /// A reference to a handler that is never given back.
+    held_handler: Slot<IComponentHandler>,
     peer: Slot<IConnectionPoint>,
     peer_component: Slot<IConnectionPoint>,
     peer_controller: Slot<IConnectionPoint>,
@@ -117,6 +119,7 @@ struct Slots {
 static SLOTS: Mutex<Slots> = Mutex::new(Slots {
     host: Slot::none(),
     handler: Slot::none(),
+    held_handler: Slot::none(),
     peer: Slot::none(),
     peer_component: Slot::none(),
     peer_controller: Slot::none(),
@@ -163,9 +166,22 @@ pub(crate) fn handler_set(id: u32, p: Option<ComPtr<IComponentHandler>>) {
     drop(old);
 }
 
-/// The most recent component handler.
+/// The most recent component handler, else the one [`handler_hold`] kept.
 pub(crate) fn handler_get() -> Option<ComPtr<IComponentHandler>> {
-    slots().handler.get()
+    let g = slots();
+    g.handler.get().or_else(|| g.held_handler.get())
+}
+
+/// Takes a reference to the most recent component handler that is never given back, not when the
+/// host clears the handler and not with the object; whether there was one.
+pub(crate) fn handler_hold() -> bool {
+    let mut g = slots();
+    let Some(handler) = g.handler.get() else {
+        return false;
+    };
+    // The reference replaced, if any, is forgotten too: it was never to be given back.
+    std::mem::forget(g.held_handler.set(0, handler));
+    true
 }
 
 /// Keeps the peer of an object's connection; `role` says whose.
