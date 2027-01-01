@@ -218,10 +218,10 @@ impl Host {
     /// as that returns.
     ///
     /// **Do not wait for `f`, or what it captured, to be dropped** as a sign that a plugin has
-    /// ended: that drop or `close` returning is the sign. While a plugin holds a count on an object
-    /// it was lent, such as the editor's frame or a context menu, also after its end, that object is
-    /// never freed and neither is `f`, so a captured channel sender never disconnects and a captured
-    /// [`Arc`](std::sync::Arc) keeps its count
+    /// ended: `close` returning `Ok`, or a drop that tore the plugin down, is the sign. While a
+    /// plugin holds a count on an object it was lent, such as the editor's frame or a context menu,
+    /// also after its end, that object is never freed and neither is `f`, so a captured channel
+    /// sender never disconnects and a captured [`Arc`](std::sync::Arc) keeps its count
     /// ([`Counts`](crate::Counts#objects-lent-to-a-plugin)).
     ///
     /// See [`Host`] for an example.
