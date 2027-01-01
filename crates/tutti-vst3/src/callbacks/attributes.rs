@@ -18,7 +18,7 @@ use tutti_vst3_sys::Steinberg::{
 use tutti_vst3_sys::{Class, ComWrapper, PinnedWrapper};
 
 use crate::host_state::HostState;
-use crate::parking::{Fate, retire, standing};
+use crate::parking::{Fate, LentClass, retire, standing};
 use crate::text;
 
 /// A value an attribute list holds.
@@ -340,8 +340,8 @@ impl Message {
 /// The app's own message, lent to a plugin for one `notify`. A plugin that follows the COM rules
 /// for an object it was lent never touches its count; one that does (`addRef`, `queryInterface`, a
 /// stray `release`) may hold it. Either way it is parked, inert, in the plugin's lot (see
-/// `crate::parking`), never freed while the module lives; the next message takes it back when the
-/// count is at the owner's.
+/// `crate::parking`), never freed while the module lives or the plugin holds a count; the next
+/// message takes it back when the count is at the owner's.
 pub(crate) struct LentMessage {
     object: Option<PinnedWrapper<Message>>,
     ended: Arc<AtomicBool>,
@@ -401,16 +401,16 @@ impl Drop for LentMessage {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Release);
         if let Some(object) = self.object.take() {
-            let fate = standing(&object).and(object.attributes.fate());
-            retire(Some(&self.host_state.lot), object, fate);
+            retire(Some(&self.host_state.lot), object);
         }
     }
 }
 
 /// An attribute list the app lends to a plugin for one call (the channel context). The same rules
 /// as
-/// [`LentMessage`]: it is parked, inert, in the plugin's lot, never freed while the module lives, and taken back
-/// by the next list when the plugin's references look balanced.
+/// [`LentMessage`]: it is parked, inert, in the plugin's lot, never freed while the module lives or
+/// the plugin holds a count, and taken back by the next list when the plugin's references look
+/// balanced.
 pub(crate) struct LentList {
     object: Option<PinnedWrapper<Attributes>>,
     ended: Arc<AtomicBool>,
@@ -462,8 +462,16 @@ impl Drop for LentList {
             if fate == Fate::Reusable {
                 self.ended.store(true, Ordering::Release);
             }
-            retire(Some(&self.host_state.lot), object, fate);
+            retire(Some(&self.host_state.lot), object);
         }
+    }
+}
+
+impl LentClass for Attributes {}
+
+impl LentClass for Message {
+    fn others(&self) -> Fate {
+        self.attributes.fate()
     }
 }
 

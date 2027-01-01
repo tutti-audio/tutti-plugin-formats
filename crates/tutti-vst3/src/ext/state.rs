@@ -277,7 +277,7 @@ pub const MAX_BLOB_LEN: usize = 256 << 20;
 ///
 /// When its count is at the host's own, the next stream of its kind takes it back. When the plugin
 /// still has it, it is never used again. The module frees what is parked after its library is
-/// unloaded.
+/// unloaded, except what the plugin holds a count on then, which is never freed.
 ///
 /// After the first misuse of a stream, every later call on it answers `kResultFalse`.
 /// `setStreamSize` answers `kResultFalse` always.

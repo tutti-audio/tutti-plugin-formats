@@ -475,6 +475,14 @@ pub extern "C" fn tutti_test_hold_kept() -> u32 {
     retain::hold_kept()
 }
 
+/// Takes a reference to the component handler and never gives it back, so that
+/// [`tutti_test_host_call`] still reaches it after the plugin is gone. Answers whether there was a
+/// handler.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_test_hold_handler() -> bool {
+    object::handler_hold()
+}
+
 /// Releases each kept process-time object `n + 1` times in all: the reference the plugin owns and `n` it does
 /// not. The plugin forgets them. The host must survive another block.
 #[unsafe(no_mangle)]

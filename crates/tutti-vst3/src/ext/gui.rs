@@ -26,7 +26,7 @@ use crate::host_state::HostState;
 use crate::id::param_id;
 use crate::keys;
 use crate::main_cell::MainCell;
-use crate::parking::{retire, standing};
+use crate::parking::retire;
 use crate::plugin::{InstanceId, Main, Parts};
 use crate::tresult::{Reading, only_ok, read, refusal};
 
@@ -336,8 +336,7 @@ impl GuiSlot {
         drop(window);
         // Never freed: a plugin thread may be inside `resizeView`. Released again, parked for the next view;
         // still held (`setFrame(nullptr)` did not release it), parked for good.
-        let fate = standing(&frame);
-        retire(Some(&host_state.lot), frame, fate);
+        retire(Some(&host_state.lot), frame);
     }
 }
 
@@ -684,8 +683,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
             Some(frame) => match frame.rearm(main, core, run) {
                 Ok(()) => frame,
                 Err(_) => {
-                    let fate = standing(&frame);
-                    retire(Some(&host_state.lot), frame, fate);
+                    retire(Some(&host_state.lot), frame);
                     return Err(Error::malformed(op, "a parked frame was busy"));
                 }
             },
@@ -699,8 +697,7 @@ impl<'a, C: Main> PluginGui<'a, C> {
         let r = unsafe { view.setFrame(face) };
         if read(r) != Reading::Ok {
             frame.end(main);
-            let fate = standing(&frame);
-            retire(Some(&host_state.lot), frame, fate);
+            retire(Some(&host_state.lot), frame);
             return Err(refusal(op, r, "the plugin refused the view's frame"));
         }
         let address = view.as_ptr() as usize;

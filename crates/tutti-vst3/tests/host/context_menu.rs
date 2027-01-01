@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use tutti_param::ParamId;
 use tutti_vst3::{
@@ -600,10 +601,10 @@ fn a_thousand_menus_the_plugin_releases_park_a_fixed_number() {
 }
 
 /// A menu the plugin still holds is never reused: it stays registered (so the registry's cap is what bounds
-/// them) and is parked, inert, when the plugin ends; it is freed when the module unloads.
+/// them) and is parked, inert, when the plugin ends. A menu it holds is never freed, and so the app's
+/// `notify` function, which the menu holds, is never dropped.
 #[test]
-fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
-    use std::sync::Arc;
+fn menus_the_plugin_keeps_are_bounded_inert_and_never_freed() {
     let lib = lib();
     let guard = Arc::new(());
     let watch = Arc::downgrade(&guard);
@@ -649,6 +650,43 @@ fn menus_the_plugin_keeps_are_bounded_inert_and_freed_at_unload() {
     assert!(watch.upgrade().is_some(), "the menus are parked, alive");
     // Each kept menu refuses between calls: the plugin may still call it.
     assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 0);
+    drop(factory);
+    drop(module);
+    assert!(watch.upgrade().is_some(), "held, so never freed");
+    // Nor once the module is gone: the menu still answers a plugin whose library stayed loaded.
+    assert_eq!(lib.view_call(view_call::MENU_ITEM_COUNT, 0, 0, 0).1.c, 0);
+}
+
+/// A menu the plugin gave back is parked when the plugin ends, and freed with the module.
+#[test]
+fn a_menu_the_plugin_gave_back_is_freed_with_the_module() {
+    let lib = lib();
+    let guard = Arc::new(());
+    let watch = Arc::downgrade(&guard);
+    let log = Rc::new(RefCell::new(Log::default()));
+    let host = host()
+        .with_context_menu(Menus {
+            log: Rc::clone(&log),
+            items: Vec::new(),
+            refuse: false,
+        })
+        .with_notify({
+            let held = Arc::clone(&guard);
+            move |_| {
+                let _ = &held;
+            }
+        });
+    drop(guard);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let plugin = factory
+        .create_plugin(&host, &class(GAIN_CLASS))
+        .expect("create the plugin");
+    drop(host);
+    assert_eq!(lib.view_call(view_call::MENU_CREATE, 7, 0, 0).1.c, 1);
+    assert_eq!(lib.view_call(view_call::MENU_RELEASE, 0, 0, 0).0, OK);
+    drop(plugin);
+    assert!(watch.upgrade().is_some(), "the menu is parked, alive");
     drop(factory);
     drop(module);
     assert!(watch.upgrade().is_none(), "freed with the module");

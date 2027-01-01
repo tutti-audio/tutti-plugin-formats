@@ -67,6 +67,7 @@ impl Inner {
             state.menus.end_all(&self.host_state, self.main);
         }
         self.host_state.panics.bin.clear();
+        self.host_state.end();
     }
 
     /// Tears the plugin down. The value is the plugin's refusal of `setActive(false)`, which ended

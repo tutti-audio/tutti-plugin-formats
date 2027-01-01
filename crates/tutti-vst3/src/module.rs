@@ -71,7 +71,7 @@ pub(crate) struct ModuleData {
     context: OnceLock<ComWrapper<FactoryContext>>,
     context_given: std::sync::atomic::AtomicBool,
     library: Option<Library>,
-    /// The parked-object lots of the plugins made from this module, freed after the library is
+    /// The parked-object lots of the plugins made from this module, closed after the library is
     /// unloaded.
     lots: Mutex<Vec<Arc<Lot>>>,
 }
@@ -110,7 +110,8 @@ impl ModuleData {
             .get_or_init(|| ComWrapper::new(FactoryContext::new()))
     }
 
-    /// Takes a plugin's lot: its parked objects are freed when the module finishes.
+    /// Takes a plugin's lot, to close it when the module finishes: what the plugin holds no count on
+    /// is freed then.
     pub(crate) fn adopt(&self, lot: Arc<Lot>) {
         let mut lots = self.lots.lock();
         // A lot nothing else holds and nothing is parked in can never be filled again.
@@ -138,7 +139,7 @@ impl ModuleData {
         drop(data.library.take());
         // No plugin code is left to reach a parked object.
         for lot in data.lots.get_mut().drain(..) {
-            lot.free();
+            lot.close();
         }
     }
 }

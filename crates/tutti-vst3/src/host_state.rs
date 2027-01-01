@@ -55,11 +55,14 @@ pub(crate) struct HostState {
     pub(crate) refused: RefusedCalls,
     pub(crate) lost: LostRequests,
     pub(crate) data_exchange: DataExchangeCounts,
-    /// The host objects the plugin still references, kept until they may be freed.
+    /// The objects lent to the plugin that are parked, until the module's end.
     pub(crate) lot: Arc<Lot>,
     /// Whether the plugin has been used: set by the calls that use it, never cleared, read only by
     /// `Plugin::keep_until_destroyed`.
     used: AtomicBool,
+    /// Set as the plugin's end is done: from then on the app's functions are not called, whatever
+    /// the plugin does with an object it kept.
+    ended: AtomicBool,
 }
 
 impl HostState {
@@ -92,6 +95,7 @@ impl HostState {
             },
             lot: Arc::new(Lot::new()),
             used: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         }
     }
 
@@ -108,16 +112,28 @@ impl HostState {
         }
     }
 
-    /// Wakes the app: calls its `notify` closure under the guard.
+    /// The plugin's end is done: [`notify`](Self::notify) and [`edit_stamp`](Self::edit_stamp) call
+    /// nothing of the app's from here on.
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::Release);
+    }
+
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    /// Wakes the app: calls its `notify` closure under the guard, unless the plugin has ended.
     pub(crate) fn notify(&self) {
-        if let Some(notify) = &self.notify {
+        if let Some(notify) = &self.notify
+            && !self.ended()
+        {
             self.guarded((), || notify(self.id));
         }
     }
 
     /// The stamp of an edit made now: what the app's `edit_stamp` function returns, if it has one.
     pub(crate) fn edit_stamp(&self) -> Option<u64> {
-        let stamp = self.edit_stamp.as_ref()?;
+        let stamp = self.edit_stamp.as_ref().filter(|_| !self.ended())?;
         self.guarded(None, || Some(stamp(self.id)))
     }
 

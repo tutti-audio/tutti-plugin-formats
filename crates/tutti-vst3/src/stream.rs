@@ -21,7 +21,7 @@ use crate::callbacks::{Attributes, Own};
 use crate::error::{Call, Error, ErrorKind};
 use crate::ext::state::{MAX_BLOB_LEN, StateContext};
 use crate::host_state::HostState;
-use crate::parking::{retire, standing};
+use crate::parking::{Fate, LentClass, retire, standing};
 use crate::text;
 
 #[derive(Debug)]
@@ -109,6 +109,14 @@ impl Class for Stream<Plain> {
 
 impl Class for Stream<Contextual> {
     type Interfaces = (IBStream, ISizeableStream, IStreamAttributes);
+}
+
+impl LentClass for Stream<Plain> {}
+
+impl LentClass for Stream<Contextual> {
+    fn others(&self) -> Fate {
+        standing(&self.context.attributes)
+    }
 }
 
 impl IStreamAttributesTrait for Stream<Contextual> {
@@ -422,7 +430,8 @@ impl StreamHandle {
     }
 }
 
-/// Parks the stream (inert) in the plugin's lot; it is never freed while the module lives.
+/// Parks the stream (inert) in the plugin's lot; it is never freed while the module lives, nor
+/// while the plugin holds a count on it.
 ///
 /// The count cannot say who holds a reference (one stray `release` cancels another part's `addRef`,
 /// and a thread of the plugin may be inside a call), so it only chooses: at the owner's count (also
@@ -433,14 +442,8 @@ impl Drop for StreamHandle {
         drop(self.end());
         let lot = self.core.host_state.as_ref().map(|s| Arc::clone(&s.lot));
         match self.object.take() {
-            Some(Object::Plain(o)) => {
-                let fate = standing(&o);
-                retire(lot.as_deref(), o, fate);
-            }
-            Some(Object::Contextual(o)) => {
-                let fate = standing(&o).and(standing(&o.context.attributes));
-                retire(lot.as_deref(), o, fate);
-            }
+            Some(Object::Plain(o)) => retire(lot.as_deref(), o),
+            Some(Object::Contextual(o)) => retire(lot.as_deref(), o),
             None => {}
         }
     }

@@ -477,6 +477,12 @@ impl Lib {
         f()
     }
 
+    /// Takes a reference to the component handler that is never given back; whether there was one.
+    pub(crate) fn hold_handler(&self) -> bool {
+        let f: extern "C" fn() -> bool = self.symbol(b"tutti_test_hold_handler\0");
+        f()
+    }
+
     /// Releases each kept process-time object `n + 1` times in all.
     pub(crate) fn over_release(&self, n: u32) {
         let f: extern "C" fn(u32) = self.symbol(b"tutti_test_over_release\0");

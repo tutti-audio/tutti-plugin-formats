@@ -242,7 +242,8 @@
 //!   fixed array is read no further than the array, and a value out of range is
 //!   [`ErrorKind::Malformed`];
 //! - the thread of every callback from the plugin, with a panic guard around each;
-//! - the objects lent to a plugin, which are never freed while its module is loaded
+//! - the objects lent to a plugin, which are never freed while its module has a user, and never
+//!   while the plugin holds a count on them
 //!   ([`Counts`](Counts#objects-lent-to-a-plugin)).
 //!
 //! The crate has no safe method on the bare pointers of [`Plugin::raw_component_interface`],

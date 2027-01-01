@@ -918,9 +918,10 @@ fn frames_the_plugin_released_are_reused_by_the_next_view() {
 }
 
 /// A frame the plugin still holds after `setFrame(nullptr)` is never reused: each view makes its own, the held
-/// ones are parked inert (the plugin may call them from any thread) and freed when the module unloads.
+/// ones are parked inert (the plugin may call them from any thread). A frame it holds is never freed,
+/// and so the app's `notify` function, which the frame holds, is never dropped.
 #[test]
-fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
+fn frames_the_plugin_keeps_are_parked_inert_and_never_freed() {
     use std::sync::Arc;
     let lib = lib_with_view(0);
     lib.set_view_fault(view_fault::KEEP_FRAME);
@@ -965,6 +966,43 @@ fn frames_the_plugin_keeps_are_parked_inert_and_freed_at_unload() {
         FALSE,
         "and inert after the plugin ended"
     );
+    drop(factory);
+    drop(module);
+    assert!(watch.upgrade().is_some(), "held, so never freed");
+    // Nor once the module is gone: the frame still answers a plugin whose library stayed loaded.
+    assert_eq!(lib.view_call(view_call::RESIZE_VIEW, 300, 200, 0).0, FALSE);
+}
+
+/// A frame the plugin gave back with its view is parked when the plugin ends, and freed with the
+/// module.
+#[test]
+fn a_frame_the_plugin_gave_back_is_freed_with_the_module() {
+    use std::sync::Arc;
+    let lib = lib_with_view(0);
+    let guard = Arc::new(());
+    let watch = Arc::downgrade(&guard);
+    let (host, _calls) = gui_host(true);
+    let host = host.with_notify({
+        let held = Arc::clone(&guard);
+        move |_| {
+            let _ = &held;
+        }
+    });
+    drop(guard);
+    let module = lib.open();
+    let factory = module.factory(marker());
+    let mut plugin = factory
+        .create_plugin(&host, &crate::fixture::class(GAIN_CLASS))
+        .expect("create the plugin");
+    drop(host);
+    {
+        let mut gui = plugin.gui().unwrap();
+        gui.create_editor().unwrap();
+        gui.set_parent(native().0).unwrap();
+        gui.destroy();
+    }
+    drop(plugin);
+    assert!(watch.upgrade().is_some(), "the frame is parked, alive");
     drop(factory);
     drop(module);
     assert!(watch.upgrade().is_none(), "freed with the module");

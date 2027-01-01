@@ -213,8 +213,9 @@ pub enum Popup {
 /// (`getItem`: "target could be not assigned"); `addItem` refuses any other item without one
 /// (`kInvalidArgument`).
 ///
-/// The menu object is lent to the plugin, which may keep it as long as it likes. It is parked,
-/// never freed, while the module lives, and inert once it has ended (every call answers
+/// The menu object is lent to the plugin, which may keep it as long as it likes. It is never freed
+/// while the module lives, nor while the plugin holds a count on it, and is inert once it has ended
+/// (every call answers
 /// `kResultFalse`): a waiting menu when its choice is made or given up, every menu when the plugin
 /// ends.
 ///

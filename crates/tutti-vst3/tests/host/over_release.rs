@@ -2,6 +2,7 @@
 //! objects stay valid and answer as an empty, refusing object once the block is over.
 
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::Losses;
 use tutti_vst3::{
     BusChannel, ChangeCapacity, Event, EventBody, EventCapacity, NoteOn, OutChanges, OutEvents,
 };
@@ -261,6 +262,95 @@ fn objects_the_plugin_still_holds_when_the_activation_ends_are_parked_inert_and_
     drop(plugin);
 }
 
+/// A set taken back had its arrays freed when it was parked: it carries the block's changes both
+/// ways as a new one does.
+#[test]
+fn a_set_taken_back_carries_a_block_as_a_new_one_does() {
+    let Rig {
+        processor,
+        plugin,
+        lib: _lib,
+    } = run_one_block(0, 0);
+    let plugin = plugin.deactivate().unwrap().plugin;
+    drop(processor);
+    let parked = plugin.counts().parked_objects;
+    // The first block's set is the plugin's own: it only called the objects.
+    let (input, output) = crate::fixture::capacities();
+    let (mut plugin, mut processor) = plugin.activate(input, output).unwrap();
+    assert_eq!(plugin.counts().parked_objects, parked - 1, "taken back");
+    let mut io = Io::<f32>::new(FRAMES);
+    let changes = [point(0, 0.25)];
+    let queues = [queue(GAIN, &changes)];
+    let mut out = OutChanges::with_capacity(ChangeCapacity::new(4, 8));
+    let mut audio = plugin.enter_on_main_thread(&mut processor).unwrap().0;
+    audio.start_processing().unwrap();
+    blocks::gain(
+        &mut audio,
+        &mut io,
+        Opts {
+            changes: &queues,
+            out_changes: Some(&mut out),
+            ..Opts::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(io.out(0, 1), blocks::main_in(0, 1) * 0.5);
+    assert_eq!(out.iter().next().map(|(id, _)| id.get()), Some(METER));
+    drop(audio);
+    assert_eq!(processor.counts().changes_lost, Losses::default());
+}
+
+/// The refusals are an activation's own, also when it takes back the set of the one before.
+#[test]
+fn a_set_taken_back_counts_nothing_of_the_activation_before() {
+    let Rig {
+        processor,
+        plugin,
+        lib,
+    } = run_one_block(0, fault::OUT_PARAM_TOO_BIG);
+    assert_eq!(processor.counts().changes_lost, Losses::refused(1));
+    let mut events_rig = rig_with_exts::<f32>(INSTRUMENT_CLASS, 0);
+    events_rig.lib.set_fault(fault::OUT_EVENT_BAD_BUS);
+    let mut out_events = OutEvents::with_capacity(EventCapacity::new(8, 256));
+    let mut data: Vec<f32> = Vec::new();
+    let mut audio = events_rig
+        .plugin
+        .enter_on_main_thread(&mut events_rig.processor)
+        .unwrap()
+        .0;
+    audio.start_processing().unwrap();
+    Synth {
+        frames: FRAMES,
+        events: &[],
+        events_frames: None,
+        out_events: Some(&mut out_events),
+        out_changes: None,
+        out: &mut data,
+    }
+    .run(&mut audio)
+    .unwrap();
+    drop(audio);
+    assert_eq!(
+        events_rig.processor.counts().events_lost,
+        Losses::refused(1)
+    );
+    lib.set_fault(0);
+    for (processor, plugin) in [
+        (processor, plugin),
+        (events_rig.processor, events_rig.plugin),
+    ] {
+        let plugin = plugin.deactivate().unwrap().plugin;
+        drop(processor);
+        let parked = plugin.counts().parked_objects;
+        let (input, output) = crate::fixture::capacities();
+        let (plugin, processor) = plugin.activate(input, output).unwrap();
+        assert_eq!(plugin.counts().parked_objects, parked - 1, "taken back");
+        let counts = processor.counts();
+        assert_eq!(counts.changes_lost, Losses::default());
+        assert_eq!(counts.events_lost, Losses::default());
+    }
+}
+
 /// One block with every list under `exts` and `faults`.
 fn run_one_block(exts: u32, faults: u64) -> Rig {
     let mut rig = rig_with_exts::<f32>(GAIN_CLASS, exts);
@@ -394,19 +484,27 @@ fn a_set_the_plugin_gave_every_reference_back_is_reused_by_the_next_activation()
 
 #[test]
 fn a_reference_taken_past_the_plugins_end_keeps_the_objects_valid() {
-    let Rig {
-        processor,
-        plugin,
-        lib,
-    } = retaining_rig();
-    assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
-    drop(plugin);
-    drop(processor);
-    // The component is gone and released its own references; the held one is why this memory is still there.
-    for call in [retained::IN_CHANGES_COUNT, retained::OUT_EVENTS_COUNT] {
-        let (answer, _) = lib.retained_call(call, 0);
-        assert_eq!(answer, 0, "call {call}");
+    for processor_first in [false, true] {
+        let Rig {
+            processor,
+            plugin,
+            lib,
+        } = retaining_rig();
+        assert_eq!(lib.hold_kept(), 5, "four lists and a queue");
+        if processor_first {
+            drop(processor);
+            drop(plugin);
+        } else {
+            drop(plugin);
+            drop(processor);
+        }
+        // The component is gone and released its own references, and so is the module; the held
+        // one is why this memory is still there.
+        for call in [retained::IN_CHANGES_COUNT, retained::OUT_EVENTS_COUNT] {
+            let (answer, _) = lib.retained_call(call, 0);
+            assert_eq!(answer, 0, "call {call}, processor first {processor_first}");
+        }
+        let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
+        assert_eq!(id as u32, u32::MAX, "processor first {processor_first}");
     }
-    let (id, _) = lib.retained_call(retained::QUEUE_ID, 0);
-    assert_eq!(id as u32, u32::MAX);
 }

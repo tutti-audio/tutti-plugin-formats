@@ -102,6 +102,10 @@ pub(crate) struct Activation {
     pub(super) span: audio::Span,
     pub(super) refused_events: SharedCounter<Losses>,
     pub(super) refused_changes: SharedCounter<Losses>,
+    /// What the two counters read when the activation began: a set taken back has counted for the
+    /// one before.
+    pub(super) refused_events_before: Losses,
+    pub(super) refused_changes_before: Losses,
     pub(super) state: Mutex<ActivationState>,
     /// A plugin dropped on its own thread while that thread holds the role through
     /// `enter_on_main_thread`, until the `AudioThread` that holds it ends.
@@ -305,6 +309,8 @@ impl Inner {
             span: audio::Span::open(self.host_state.realtime_totals()),
             refused_events: scratch.refused_events.reader().clone(),
             refused_changes: scratch.refused_changes.reader().clone(),
+            refused_events_before: scratch.refused_events.reader().get(),
+            refused_changes_before: scratch.refused_changes.reader().get(),
             state: Mutex::new_initialized(ActivationState {
                 gone: false,
                 processing: false,
