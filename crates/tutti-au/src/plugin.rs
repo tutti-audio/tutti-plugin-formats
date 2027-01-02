@@ -161,7 +161,8 @@ impl Drop for Inner {
 ///
 /// # When the unit is closed
 ///
-/// The system closes a version 2 unit a quarter of a second after the last of these is dropped: its
+/// The system closes a version 2 unit in this process a quarter of a second after the last of these
+/// is dropped: its
 /// plugin, parameters, views and requests for one. This happens when the main thread's loop turns.
 /// The unit's last events may still be on their way, and would crash the program if the unit were
 /// gone. A unit that is still waiting when the program ends is never closed.
@@ -278,8 +279,8 @@ impl<S: State> Plugin<S> {
     /// The changes of one parameter are in order. Of values that follow each other, only the last
     /// is given. The system does not keep the order between parameters.
     ///
-    /// When a version 2 unit takes a state or a preset, from the host or in its own window, every
-    /// parameter is here with its new value, a moment later. A version 3 unit sends
+    /// When a version 2 unit in this process takes a state or a preset, from the host or in its own
+    /// window, every parameter is here with its new value, a moment later. A version 3 unit sends
     /// [`Notices::PARAMETER_VALUES`] for that.
     ///
     /// See [`take_notices`](Self::take_notices) for an example.

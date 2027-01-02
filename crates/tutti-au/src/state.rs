@@ -97,8 +97,8 @@ impl<S: State> Plugin<S> {
     ///
     /// - [`ErrorKind::InvalidInput`] when the bytes are no property list of a dictionary; the unit
     ///   is not asked.
-    /// - [`ErrorKind::Refused`] with the status of a version 2 unit that did not take the state. A
-    ///   version 3 unit has no way to say so.
+    /// - [`ErrorKind::Refused`] with the status of a version 2 unit in this process that did not take
+    ///   the state. A version 3 unit, and one in another process, has no way to say so.
     ///
     /// See [`full_state_for_document`](Self::full_state_for_document) for an example.
     pub fn set_full_state_for_document(&mut self, state: &[u8]) -> Result<(), Error> {
@@ -277,9 +277,9 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// Returns an error of kind [`ErrorKind::Refused`], with the status of a version 2 unit that
-    /// did not take it, or when its user's preset cannot be read. A version 3 unit has no way to
-    /// say so.
+    /// Returns an error of kind [`ErrorKind::Refused`], with the status of a version 2 unit in this
+    /// process that did not take it, or when its user's preset cannot be read. A version 3 unit, and
+    /// one in another process, has no way to say so.
     ///
     /// # Examples
     ///
