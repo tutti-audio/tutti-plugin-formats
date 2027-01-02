@@ -218,7 +218,7 @@ parameter_units! {
 ///
 /// [`Plugin::parameters`](crate::Plugin::parameters) lists them. During playback, send
 /// [`ParameterEvent`](crate::ParameterEvent)s to the processor instead of setting the value here;
-/// they take effect at a frame.
+/// each is sent for a frame of a block, though a unit may apply it at the block's start.
 ///
 /// Apple's interface states no default value; the value a new plugin starts with stands for it. A
 /// parameter keeps the unit alive, also after its plugin is dropped.

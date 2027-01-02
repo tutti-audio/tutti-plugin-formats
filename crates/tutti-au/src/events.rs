@@ -82,6 +82,9 @@ pub enum Event {
 }
 
 /// A change of one parameter.
+///
+/// It is sent for one frame of a block. A unit may apply it at the block's start all the same, as
+/// Apple's low-pass filter does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParameterEvent {
