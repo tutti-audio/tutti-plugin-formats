@@ -24,8 +24,8 @@ use crate::plugin::{Inactive, Plugin};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// The unit or the system answered with an error, and [`Error::status`] is its code; or the
-    /// program lacks what the call needs, as the message says, and there is no code.
+    /// The unit or the system answered with an error, and [`Error::status`] is its code, when
+    /// there is one; or the program lacks what the call needs, as the message says.
     Refused,
     /// The unit's own process ended (`kAudioComponentErr_InstanceInvalidated`).
     ///

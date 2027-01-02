@@ -114,7 +114,9 @@ impl ViewRequest {
     ///
     /// # Errors
     ///
-    /// The inner `Result` is an error of kind [`ErrorKind::Unsupported`] if the unit has no view.
+    /// The inner `Result` is an error of kind [`ErrorKind::Unsupported`] if the unit has no view,
+    /// and of kind [`ErrorKind::Refused`] if the unit is in another process and your program has no
+    /// `NSApplication` yet.
     ///
     /// See [`Plugin::request_view`] for an example.
     pub fn try_take(&mut self) -> Option<Result<View, Error>> {
@@ -126,11 +128,11 @@ impl ViewRequest {
 /// Whether the program has its `NSApplication`, looked at without making one.
 fn has_application() -> bool {
     unsafe extern "C" {
-        static NSApp: Option<&'static AnyObject>;
+        static mut NSApp: *const AnyObject;
     }
     // SAFETY: AppKit's global, nil until the application is made, which the main thread does; this
     // is that thread, as every caller has the `!Send` plugin.
-    unsafe { NSApp }.is_some()
+    !unsafe { (&raw const NSApp).read() }.is_null()
 }
 
 impl<S: State> Plugin<S> {
@@ -147,8 +149,8 @@ impl<S: State> Plugin<S> {
     ///
     /// For a unit that is [not in your process](Plugin::is_loaded_in_process), your program must
     /// have its `NSApplication` first. This crate makes none: the first to ask for the shared
-    /// application decides its class, which your app or its framework may have its own of. Without
-    /// one the request answers with [`ErrorKind::Refused`].
+    /// application decides its class, and your app or its framework may have its own. Without one the
+    /// request answers with [`ErrorKind::Refused`].
     ///
     /// # Examples
     ///
@@ -187,7 +189,8 @@ impl<S: State> Plugin<S> {
             unit: self.unit().clone(),
             record: Arc::clone(&record),
         };
-        // The system's view of a unit in another process raises an exception without one.
+        // Without an `NSApplication`, the system's view of a unit in another process raises an
+        // exception.
         if !self.is_loaded_in_process() && !has_application() {
             *slot.lock() = Some(Err(Error::new(
                 ErrorKind::Refused,
