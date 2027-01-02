@@ -46,7 +46,8 @@ bitflags! {
     pub struct Notices: u32 {
         /// The parameters are others: list them [again](crate::Plugin::parameters).
         const PARAMETERS = 1 << 0;
-        /// Any parameter may have another value: a version 3 unit took a state or a preset.
+        /// Any parameter may have another value: a version 3 unit, or a unit in another process,
+        /// took a state or a preset.
         const PARAMETER_VALUES = 1 << 1;
         /// The [latency](crate::Plugin::latency).
         const LATENCY = 1 << 2;

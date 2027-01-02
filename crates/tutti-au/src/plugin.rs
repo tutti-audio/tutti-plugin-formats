@@ -275,6 +275,8 @@ impl<S: State> Plugin<S> {
     ///     }
     /// }
     /// ```
+    /// A version 2 unit in this process never sends [`Notices::PARAMETER_VALUES`]: its new values
+    /// are [edits](Self::take_edits). One in another process sends it, as seen on macOS 26.
     #[must_use]
     pub fn take_notices(&self) -> Notices {
         self.inner.observation.take_notices()
@@ -287,9 +289,13 @@ impl<S: State> Plugin<S> {
     ///
     /// When a version 2 unit in this process takes a state or a preset, from the host or in its own
     /// window, every parameter is here with its new value, a moment later. A version 3 unit sends
-    /// [`Notices::PARAMETER_VALUES`] for that. A version 2 unit in another process sends neither on
-    /// macOS 26: its one notice is [`Notices::CURRENT_PRESET`]. Read the values with
+    /// [`Notices::PARAMETER_VALUES`] for that: read the values then, with
     /// [`Parameter::value`](crate::Parameter::value).
+    ///
+    /// A version 2 unit in another process sends that notice too. On macOS 26, with Apple's units,
+    /// a state that the host set brought no edit, and a factory preset brought edits beside the
+    /// notice. A change that a [`ParameterEvent`](crate::ParameterEvent) made in a block of such a
+    /// unit can come back as an edit.
     ///
     /// See [`take_notices`](Self::take_notices) for an example.
     #[must_use]
