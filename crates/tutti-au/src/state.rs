@@ -9,8 +9,10 @@ use objc2_foundation::{
     NSPropertyListSerialization, NSString,
 };
 
+use crate::component::ComponentId;
 use crate::error::{Error, ErrorKind};
 use crate::events::ParameterAddress;
+use crate::four_cc::FourCc;
 use crate::parameter::Parameter;
 use crate::plugin::{Plugin, State};
 use crate::preset::Preset;
@@ -312,6 +314,52 @@ impl<S: State> Plugin<S> {
                 Ok(())
             }
         }
+    }
+}
+
+impl ComponentId {
+    /// Returns the unit a saved state says it is of.
+    ///
+    /// The state is a property list that [`Plugin::full_state`] or
+    /// [`Plugin::full_state_for_document`] returned, or the contents of an `.aupreset` file. The
+    /// answer is `None` when it lacks the type, subtype or manufacturer.
+    ///
+    /// A unit in another process does not say that it did not take a state. Compare the answer
+    /// with [`Component::id`](crate::Component::id) before you give it one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind [`ErrorKind::InvalidInput`] when the bytes are no property list of
+    /// a dictionary.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_au::{ComponentId, Plugin};
+    ///
+    /// fn is_for(plugin: &Plugin, saved: &[u8]) -> Result<bool, tutti_au::Error> {
+    ///     Ok(ComponentId::from_state(saved)? == Some(plugin.component().id()))
+    /// }
+    /// ```
+    pub fn from_state(state: &[u8]) -> Result<Option<ComponentId>, Error> {
+        autoreleasepool(|_| {
+            let state = from_bytes(state)?;
+            // The keys are `kAUPresetTypeKey` and its neighbours, each a 32-bit number, which is
+            // written as a signed one.
+            let code = |key: &str| {
+                let value = state.objectForKey(&NSString::from_str(key))?;
+                let number = value.downcast_ref::<NSNumber>()?;
+                Some(FourCc::from(number.as_i64() as u32))
+            };
+            let id = || {
+                Some(ComponentId {
+                    kind: code("type")?,
+                    subtype: code("subtype")?,
+                    manufacturer: code("manufacturer")?,
+                })
+            };
+            Ok(id())
+        })
     }
 }
 
