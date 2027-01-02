@@ -22,6 +22,7 @@ mod kept;
 mod load;
 mod notices;
 mod parameters;
+mod probe;
 mod render;
 mod separate;
 mod state;
@@ -35,6 +36,7 @@ pub(crate) fn trials() -> Vec<Trial> {
         load::trials(),
         notices::trials(),
         parameters::trials(),
+        probe::trials(),
         render::trials(),
         separate::trials(),
         state::trials(),
