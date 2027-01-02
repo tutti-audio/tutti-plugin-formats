@@ -114,13 +114,25 @@ impl ViewRequest {
     ///
     /// # Errors
     ///
-    /// The inner `Result` is an error of kind [`ErrorKind::Unsupported`] if the unit has no view.
+    /// The inner `Result` is an error of kind [`ErrorKind::Unsupported`] if the unit has no view,
+    /// and of kind [`ErrorKind::Refused`] if the unit is in another process and your program has no
+    /// `NSApplication` yet.
     ///
     /// See [`Plugin::request_view`] for an example.
     pub fn try_take(&mut self) -> Option<Result<View, Error>> {
         let answer = self.slot.lock().take()?;
         Some(answer.map(|controller| View::new(controller.into_inner(), &self.unit, &self.record)))
     }
+}
+
+/// Whether the program has its `NSApplication`, looked at without making one.
+fn has_application() -> bool {
+    unsafe extern "C" {
+        static mut NSApp: *const AnyObject;
+    }
+    // SAFETY: AppKit's global, nil until the application is made, which the main thread does; this
+    // is that thread, as every caller has the `!Send` plugin.
+    !unsafe { (&raw const NSApp).read() }.is_null()
 }
 
 impl<S: State> Plugin<S> {
@@ -134,6 +146,11 @@ impl<S: State> Plugin<S> {
     }
 
     /// Asks the unit for a new view of its own editor, and returns at once.
+    ///
+    /// For a unit that is [not in your process](Plugin::is_loaded_in_process), your program must
+    /// have its `NSApplication` first. This crate makes none: the first to ask for the shared
+    /// application decides its class, and your app or its framework may have its own. Without one the
+    /// request answers with [`ErrorKind::Refused`].
     ///
     /// # Examples
     ///
@@ -172,6 +189,17 @@ impl<S: State> Plugin<S> {
             unit: self.unit().clone(),
             record: Arc::clone(&record),
         };
+        // Without an `NSApplication`, the system's view of a unit in another process raises an
+        // exception.
+        if !self.is_loaded_in_process() && !has_application() {
+            *slot.lock() = Some(Err(Error::new(
+                ErrorKind::Refused,
+                "request the view: the unit is in another process, and the program has no \
+                 NSApplication yet",
+            )));
+            record.wake();
+            return request;
+        }
         let completion = RcBlock::new(move |controller: *mut AUViewControllerBase| {
             // SAFETY: the unit passes a controller or null; it lives for the call and is retained here.
             let controller = unsafe { Retained::retain(controller) };

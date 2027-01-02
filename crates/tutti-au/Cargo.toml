@@ -70,3 +70,8 @@ trybuild.workspace = true
 [[test]]
 name = "host"
 harness = false
+
+# A binary of its own: a program that has its application keeps it.
+[[test]]
+name = "application"
+harness = false

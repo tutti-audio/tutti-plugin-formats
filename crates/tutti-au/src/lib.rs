@@ -164,7 +164,8 @@
 //!   its settings, as bytes.
 //! - To offer ready-made sounds, use [`Preset`]: a named state.
 //! - To tell a plugin where the song is, use [`MusicalContext`] and [`TransportState`].
-//! - To show the plugin's own window, use [`Plugin::request_view`].
+//! - To show the plugin's own window, use [`Plugin::request_view`]. Your app must have its
+//!   `NSApplication` for the window of a unit in another process.
 //! - To learn what a plugin changed by itself, use [`Plugin::take_notices`] and
 //!   [`Plugin::take_edits`].
 //!
