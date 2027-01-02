@@ -194,9 +194,11 @@ impl<S: State> Plugin<S> {
         self.inner.component
     }
 
-    /// Returns `true` if the unit's code runs in this process.
+    /// Returns `true` if the unit is loaded in this process (`isLoadedInProcess`), where it then
+    /// renders.
     ///
-    /// A version 3 unit usually runs in its extension's process.
+    /// When it is `false`, another process renders it. This is what the system did, whatever
+    /// [`AudioUnitProcess`](crate::AudioUnitProcess) asked for.
     #[must_use]
     pub fn is_loaded_in_process(&self) -> bool {
         // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.

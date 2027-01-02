@@ -132,7 +132,8 @@
 //! 1. [`Component::all`] lists the units the system knows, and [`Component::find`] finds one. A
 //!    [`Component`] is an entry in that list: no plugin code has been loaded yet.
 //! 2. [`Component::instantiate`] starts making a plugin, and [`Instantiation::try_take`] gives it
-//!    once it is there.
+//!    once it is there. [`Component::instantiate_in`] also says which [process](AudioUnitProcess)
+//!    is wanted for it.
 //! 3. The new [`Plugin`] is [`Inactive`]. Its [buses](Buses) can be set up: a *bus* is one input or
 //!    output, such as a stereo pair.
 //! 4. [`Plugin::activate`] prepares it to render and gives a [`Processor`].
@@ -179,12 +180,14 @@
 //!
 //! Audio Units come in two versions. Both are hosted through `AUAudioUnit`, as Apple's header
 //! offers: there is one [`Plugin`], and which version a unit is shows only in its
-//! [`ComponentFlags`]. A version 2 unit runs in your program. A version 3 unit usually runs in a
-//! process of its own, and [`Plugin::is_loaded_in_process`] tells.
+//! [`ComponentFlags`].
+//!
+//! Left to the system, a version 2 unit runs in your program and a version 3 unit usually in a
+//! process of its own. [`Component::instantiate_in`] asks for a separate process, and
+//! [`Plugin::is_loaded_in_process`] tells where the unit is.
 //!
 //! These are not offered:
 //!
-//! - A choice of the process a unit runs in: the system decides.
 //! - Units that open an audio device: `AUAudioUnit`'s hardware input and output.
 //! - MIDI-CI profiles, message channels and `migrateFromPlugin`.
 //! - The workgroup of a host's own render threads (`renderContextObserver`), for an app that
@@ -232,7 +235,7 @@ pub use error::{Error, ErrorKind, Failed, Status};
 pub use events::{Event, MidiEvent, OutEvents, ParameterAddress, ParameterEvent};
 pub use four_cc::{FourCc, ParseFourCcError};
 pub use host::{Host, InstanceId};
-pub use instantiation::Instantiation;
+pub use instantiation::{AudioUnitProcess, Instantiation};
 pub use notices::{Notices, ParameterEdit, ParameterEditKind};
 pub use parameter::{DisplayScale, Parameter, ParameterFlags, ParameterUnit};
 pub use plugin::{Active, ChannelCapability, Counts, Inactive, Plugin, State};

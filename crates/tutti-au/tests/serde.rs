@@ -5,10 +5,10 @@ use tutti_au::tutti_music::TimeSignature;
 use tutti_au::tutti_ump::Ump;
 use tutti_au::tutti_units::{Beat, Bpm, LoopRange, Samples};
 use tutti_au::{
-    ChannelCapability, ComponentId, ComponentVersion, DisplayScale, Event, FourCc, MidiEvent,
-    MusicalContext, Notices, ParameterAddress, ParameterEdit, ParameterEditKind, ParameterEvent,
-    ParameterFlags, ParameterUnit, Preset, RenderQuality, TransportFlags, TransportState,
-    ViewConfiguration, ViewSize, component_type,
+    AudioUnitProcess, ChannelCapability, ComponentId, ComponentVersion, DisplayScale, Event,
+    FourCc, MidiEvent, MusicalContext, Notices, ParameterAddress, ParameterEdit, ParameterEditKind,
+    ParameterEvent, ParameterFlags, ParameterUnit, Preset, RenderQuality, TransportFlags,
+    TransportState, ViewConfiguration, ViewSize, component_type,
 };
 use tutti_test_support::range_contract::{RangeContract, check_range_serde};
 
@@ -41,6 +41,7 @@ fn the_values_round_trip() {
     round_trip(&(ParameterFlags::CAN_RAMP | ParameterFlags::from_bits_retain(1)));
     round_trip(&[ParameterUnit::Hertz, ParameterUnit::Unknown(99)]);
     round_trip(&DisplayScale::Logarithmic);
+    round_trip(&[AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate]);
     round_trip(&(Notices::LATENCY | Notices::VIEW_SIZE));
     let address = ParameterAddress::new(u64::MAX);
     round_trip(&ParameterEdit {

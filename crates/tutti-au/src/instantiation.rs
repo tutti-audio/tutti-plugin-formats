@@ -16,6 +16,41 @@ use crate::plugin::{Inactive, Plugin};
 
 const INSTANTIATE: &str = "instantiate the unit";
 
+/// Which process the system is asked to run a unit in, for [`Component::instantiate_in`].
+///
+/// It is a request, which the system may not follow. [`Plugin::is_loaded_in_process`] tells what it
+/// did.
+///
+/// # Examples
+///
+/// The system's own choice is the default:
+///
+/// ```
+/// use tutti_au::AudioUnitProcess;
+///
+/// assert_eq!(AudioUnitProcess::default(), AudioUnitProcess::SystemDefault);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum AudioUnitProcess {
+    /// The system chooses: a version 2 unit goes in this process, a version 3 unit usually in its
+    /// extension's.
+    #[default]
+    SystemDefault,
+    /// A process other than this one (`kAudioComponentInstantiation_LoadOutOfProcess`).
+    Separate,
+}
+
+impl AudioUnitProcess {
+    fn instantiation_options(self) -> AudioComponentInstantiationOptions {
+        match self {
+            Self::SystemDefault => AudioComponentInstantiationOptions(0),
+            Self::Separate => AudioComponentInstantiationOptions::LoadOutOfProcess,
+        }
+    }
+}
+
 type Slot = Mutex<Option<Result<MainObject<AUAudioUnit>, Error>>>;
 
 /// A plugin that is still being made, returned by [`Component::instantiate`].
@@ -37,8 +72,8 @@ pub struct Instantiation {
 impl Component {
     /// Starts making a plugin of this unit and returns at once.
     ///
-    /// The system chooses the process: a version 2 unit goes in this one, a version 3 unit in its
-    /// extension's own.
+    /// The system chooses the process. To ask for one, use
+    /// [`instantiate_in`](Self::instantiate_in).
     ///
     /// # Examples
     ///
@@ -62,6 +97,48 @@ impl Component {
     /// ```
     #[must_use]
     pub fn instantiate(&self, host: &Host) -> Instantiation {
+        self.instantiate_in(host, AudioUnitProcess::SystemDefault)
+    }
+
+    /// Starts making a plugin of this unit in the process asked for, and returns at once.
+    ///
+    /// Ask for [`Separate`](AudioUnitProcess::Separate) to keep a unit's sound code out of your
+    /// program. The plugin is used as any other. The system may not do as asked, so look at
+    /// [`Plugin::is_loaded_in_process`] once the plugin is there, and drop it if that is not
+    /// acceptable.
+    ///
+    /// # Platform-specific behavior
+    ///
+    /// This calls `AUAudioUnit`'s `instantiateWithComponentDescription:options:completionHandler:`.
+    /// Apple calls the option a request, which may fail and fall back to the default.
+    ///
+    /// # Examples
+    ///
+    /// Refusing a unit that came into this process all the same. `turn_the_run_loop` stands for
+    /// your app's event loop:
+    ///
+    /// ```no_run
+    /// use tutti_au::{AudioUnitProcess, Component, Host};
+    /// # fn turn_the_run_loop() {}
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let main = tutti_au::tutti_rt_main_thread::MainThreadMarker::new().unwrap();
+    /// let component = Component::all().next().ok_or("no units")?;
+    /// let host = Host::new(main);
+    /// let mut instantiation = component.instantiate_in(&host, AudioUnitProcess::Separate);
+    /// let plugin = loop {
+    ///     match instantiation.try_take() {
+    ///         Some(plugin) => break plugin?,
+    ///         None => turn_the_run_loop(),
+    ///     }
+    /// };
+    /// if plugin.is_loaded_in_process() {
+    ///     return Err("the unit would run in this program".into());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn instantiate_in(&self, host: &Host, process: AudioUnitProcess) -> Instantiation {
         let id = InstanceId::next();
         let slot: Arc<Slot> = Arc::new(Mutex::new_initialized(None));
         let notify = Arc::new(Notify::new(host.notify.clone(), id));
@@ -89,7 +166,7 @@ impl Component {
         unsafe {
             AUAudioUnit::instantiateWithComponentDescription_options_completionHandler(
                 self.description(),
-                AudioComponentInstantiationOptions(0),
+                process.instantiation_options(),
                 &completion,
             );
         }
