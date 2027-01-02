@@ -275,6 +275,7 @@ impl<S: State> Plugin<S> {
     ///     }
     /// }
     /// ```
+    ///
     /// A version 2 unit in this process never sends [`Notices::PARAMETER_VALUES`]: its new values
     /// are [edits](Self::take_edits). One in another process sends it, as seen on macOS 26.
     #[must_use]

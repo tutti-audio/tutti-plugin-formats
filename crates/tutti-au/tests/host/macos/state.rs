@@ -47,6 +47,11 @@ fn a_state_says_which_unit_it_is_of() {
         }
     }
     assert_eq!(ComponentId::from_state(NO_DATA.as_bytes()).unwrap(), None);
+    // Codes that do not fit in 32 bits name no unit.
+    let codes = ["type", "subtype", "manufacturer"]
+        .map(|key| format!("<key>{key}</key><integer>4294967297</integer>"));
+    let too_large = NO_DATA.replace("<dict>", &format!("<dict>{}", codes.concat()));
+    assert_eq!(ComponentId::from_state(too_large.as_bytes()).unwrap(), None);
     let error = ComponentId::from_state(b"no state").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }

@@ -322,10 +322,10 @@ impl ComponentId {
     ///
     /// The state is a property list that [`Plugin::full_state`] or
     /// [`Plugin::full_state_for_document`] returned, or the contents of an `.aupreset` file. The
-    /// answer is `None` when it lacks the type, subtype or manufacturer.
+    /// answer is `None` when the state does not say: it lacks the type, subtype or manufacturer.
     ///
-    /// A unit in another process does not say that it did not take a state. Compare the answer
-    /// with [`Component::id`](crate::Component::id) before you give it one.
+    /// A version 3 unit, and one in another process, does not tell you that it refused a state.
+    /// Compare the answer with [`Component::id`](crate::Component::id) before you give it one.
     ///
     /// # Errors
     ///
@@ -337,8 +337,9 @@ impl ComponentId {
     /// ```no_run
     /// use tutti_au::{ComponentId, Plugin};
     ///
-    /// fn is_for(plugin: &Plugin, saved: &[u8]) -> Result<bool, tutti_au::Error> {
-    ///     Ok(ComponentId::from_state(saved)? == Some(plugin.component().id()))
+    /// fn is_of_another(plugin: &Plugin, saved: &[u8]) -> Result<bool, tutti_au::Error> {
+    ///     let id = plugin.component().id();
+    ///     Ok(ComponentId::from_state(saved)?.is_some_and(|saved_id| saved_id != id))
     /// }
     /// ```
     pub fn from_state(state: &[u8]) -> Result<Option<ComponentId>, Error> {
@@ -349,7 +350,9 @@ impl ComponentId {
             let code = |key: &str| {
                 let value = state.objectForKey(&NSString::from_str(key))?;
                 let number = value.downcast_ref::<NSNumber>()?;
-                Some(FourCc::from(number.as_i64() as u32))
+                let number = number.as_i64();
+                let code = i32::try_from(number).map(i32::cast_unsigned);
+                Some(FourCc::from(code.or_else(|_| u32::try_from(number)).ok()?))
             };
             let id = || {
                 Some(ComponentId {
@@ -405,6 +408,6 @@ fn from_bytes(bytes: &[u8]) -> Result<Retained<Dictionary>, Error> {
         .map(|dictionary| unsafe { Retained::cast_unchecked(dictionary) })
         .ok_or(Error::new(
             ErrorKind::InvalidInput,
-            "set the state: the bytes are no property list of a dictionary",
+            "read the state: the bytes are no property list of a dictionary",
         ))
 }
