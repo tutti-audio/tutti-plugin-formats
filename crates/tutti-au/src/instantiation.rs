@@ -108,15 +108,16 @@ impl Component {
     ///
     /// A separate plugin is used as any other, with the differences noted on
     /// [`set_full_state_for_document`](Plugin::set_full_state_for_document),
-    /// [`take_edits`](Plugin::take_edits), [`Parameter::value`](crate::Parameter::value) and
+    /// [`set_current_preset`](Plugin::set_current_preset), [`take_edits`](Plugin::take_edits) and
     /// [`v2_property`](Plugin::v2_property).
     ///
     /// # The largest block of a separate unit
     ///
     /// A unit in another process may refuse to [activate](Plugin::activate) with a short largest
     /// block. On macOS 26, Apple's delay refused 32 frames at 96 kHz. Apple's low-pass refused 16
-    /// frames at 44.1 kHz, and 16 and 32 at 96 kHz. Both took 32 at 44.1 kHz and 64 at 96 kHz.
-    /// Apple states no such limit, and where exactly it lies is not known.
+    /// frames at 44.1 kHz, 16 and 32 at 96 kHz, and 64 at 192 kHz. Both took 32 at 44.1 kHz and 64
+    /// at 96 kHz, and the low-pass took 128 at 192 kHz. Apple states no such limit, and where
+    /// exactly it lies is not known.
     ///
     /// Activate with a larger largest block, such as 512 frames. The processor then renders shorter
     /// blocks too.

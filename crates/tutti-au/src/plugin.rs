@@ -205,11 +205,11 @@ impl<S: State> Plugin<S> {
         unsafe { self.inner.unit.isLoadedInProcess() }
     }
 
-    /// For this crate's tests: a check that says whether the unit's object still exists.
+    /// For this crate's tests: a weak reference to the unit's object, to see when it is released.
     #[doc(hidden)]
-    pub fn unit_alive_check(&self) -> impl Fn() -> bool + use<S> {
-        let unit = Weak::from_retained(self.unit());
-        move || unit.load().is_some()
+    #[must_use]
+    pub fn weak_unit(&self) -> Weak<AUAudioUnit> {
+        Weak::from_retained(self.unit())
     }
 
     /// Returns the buses that take audio.
@@ -287,8 +287,9 @@ impl<S: State> Plugin<S> {
     ///
     /// When a version 2 unit in this process takes a state or a preset, from the host or in its own
     /// window, every parameter is here with its new value, a moment later. A version 3 unit sends
-    /// [`Notices::PARAMETER_VALUES`] for that. A version 2 unit in another process is promised to
-    /// do neither: read [`Parameter::value`](crate::Parameter::value).
+    /// [`Notices::PARAMETER_VALUES`] for that. A version 2 unit in another process sends neither on
+    /// macOS 26: its one notice is [`Notices::CURRENT_PRESET`]. Read the values with
+    /// [`Parameter::value`](crate::Parameter::value).
     ///
     /// See [`take_notices`](Self::take_notices) for an example.
     #[must_use]

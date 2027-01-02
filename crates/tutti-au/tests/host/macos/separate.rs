@@ -10,8 +10,15 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use objc2::rc::autoreleasepool;
-use objc2_foundation::{NSDate, NSRunLoop};
+use std::ffi::c_void;
+
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::AnyObject;
+use objc2::{AnyThread, define_class, msg_send};
+use objc2_foundation::{
+    NSDate, NSDictionary, NSKeyValueObservingOptions, NSObject,
+    NSObjectNSKeyValueObserverRegistration, NSRunLoop, NSString, ns_string,
+};
 use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_au::tutti_events::{Events, Timed};
 use tutti_au::tutti_ump::midi1::MidiChannel;
@@ -989,38 +996,96 @@ fn a_block_allocates_and_frees_nothing_on_this_side() {
 }
 
 /// A weak reference to each unit's object, in both processes, just loaded and after it was used.
+///
+/// The controls are units whose `allParameterValues` is observed by hand, which the crate does not
+/// do for a version 2 unit: whether they are released is printed and not judged, as Apple may
+/// change it. A control that stays alive shows that the check sees such a unit.
 fn a_dropped_unit_is_released() {
     let mut units = Vec::new();
+    let mut controls = Vec::new();
     for id in [delay(), sampler()] {
         for process in [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate] {
             for is_used in [false, true] {
                 // The main thread has no pool of its own here, as an app's has for each event.
-                let is_alive = autoreleasepool(|_| {
+                let unit = autoreleasepool(|_| {
                     let plugin = load_in(id, process);
-                    let is_alive = plugin.unit_alive_check();
-                    assert!(is_alive(), "the check sees a living unit");
+                    let unit = plugin.weak_unit();
+                    assert!(unit.load().is_some(), "the check sees a living unit");
                     if is_used {
                         use_and_drop(plugin);
                     }
-                    is_alive
+                    unit
                 });
-                let what = format!("{id} loaded as {process:?}, used {is_used}");
-                units.push((what, is_alive));
+                units.push((format!("{id} loaded as {process:?}, used {is_used}"), unit));
             }
+            let unit = autoreleasepool(|_| {
+                let plugin = load_in(id, process);
+                let unit = plugin.weak_unit();
+                observe_and_let_go(&unit.load().expect("a living unit"));
+                use_and_drop(plugin);
+                unit
+            });
+            controls.push((format!("{id} loaded as {process:?}"), unit));
         }
     }
     let start = Instant::now();
-    while units.iter().any(|(_, is_alive)| is_alive()) && start.elapsed() < Duration::from_secs(10)
+    while units
+        .iter()
+        .chain(&controls)
+        .any(|(_, unit)| unit.load().is_some())
+        && start.elapsed() < Duration::from_secs(5)
     {
         autoreleasepool(|_| turn_for(Duration::from_millis(50)));
     }
+    for (what, unit) in controls {
+        let is_alive = unit.load().is_some();
+        println!("control, {what}, allParameterValues observed: still alive {is_alive}");
+    }
     let mut differences = Differences::default();
-    for (what, is_alive) in units {
-        differences.check_that(!is_alive(), || {
+    for (what, unit) in units {
+        differences.check_that(unit.load().is_none(), || {
             format!("{what}: dropped and never released")
         });
     }
     differences.assert_none();
+}
+
+define_class!(
+    // SAFETY: `NSObject` has no rules for subclasses, and the class has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[name = "TuttiAuTestObserver"]
+    struct IgnoringObserver;
+
+    impl IgnoringObserver {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(
+            &self,
+            _key: Option<&NSString>,
+            _object: Option<&AnyObject>,
+            _change: Option<&NSDictionary>,
+            _context: *mut c_void,
+        ) {
+        }
+    }
+);
+
+/// Adds an observer of `allParameterValues` to the unit, and removes it again.
+fn observe_and_let_go(unit: &NSObject) {
+    // SAFETY: the superclass's initialiser.
+    let observer: Retained<IgnoringObserver> =
+        unsafe { msg_send![IgnoringObserver::alloc(), init] };
+    let key = ns_string!("allParameterValues");
+    // SAFETY: the observer has the method the system calls, ignores what it is told, and is removed
+    // before it is freed.
+    unsafe {
+        unit.addObserver_forKeyPath_options_context(
+            &observer,
+            key,
+            NSKeyValueObservingOptions::empty(),
+            std::ptr::null_mut(),
+        );
+        unit.removeObserver_forKeyPath(&observer, key);
+    }
 }
 
 /// Lists and sets parameters, renders, reads what the unit told, and drops it all.

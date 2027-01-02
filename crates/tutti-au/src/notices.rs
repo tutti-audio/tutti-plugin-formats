@@ -81,7 +81,8 @@ const OBSERVED: [(&str, Notices); 7] = [
 /// The properties to observe on a unit.
 ///
 /// The system never releases a version 2 unit whose `allParameterValues` was observed, also after
-/// the observer is removed. Such a unit does not announce the property anyway.
+/// the observer is removed. Such a unit does not announce the property anyway. This was seen with
+/// units in this process; `a_dropped_unit_is_released` prints what a separate one does.
 fn observed(is_version_2: bool) -> impl Iterator<Item = (&'static str, Notices)> {
     OBSERVED
         .into_iter()

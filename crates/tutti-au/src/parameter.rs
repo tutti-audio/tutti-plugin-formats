@@ -430,9 +430,9 @@ impl Parameter {
 
     /// Returns the current value.
     ///
-    /// For a unit in another process this is the system's copy of the value. A change that a
-    /// [`ParameterEvent`](crate::ParameterEvent) makes in a block may not reach it, and after a
-    /// state is set it may give the old value for a moment.
+    /// For a unit in another process this is the system's copy of the value. With Apple's units on
+    /// macOS 26 it followed a change that a [`ParameterEvent`](crate::ParameterEvent) made in a
+    /// block, and gave a restored state's values at once. Apple states neither.
     #[must_use]
     pub fn value(&self) -> f32 {
         let value = V2::new(&self.unit).and_then(|unit| unit.value(self.address()));
