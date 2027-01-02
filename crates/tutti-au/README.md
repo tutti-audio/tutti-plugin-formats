@@ -54,6 +54,8 @@ through it. The [`examples`](examples) folder renders a sine wave through a unit
 - Loading a plugin runs its code, so load only plugins you trust. A version 2 unit usually runs
   in your program's process; you can ask for a separate one, which the system may not give. A
   version 3 unit usually runs in a process of its own.
+- The window of a unit in another process needs your program to have its `NSApplication`, which
+  this crate does not make.
 - The `serde` feature (off by default) lets you save the crate's plain data types.
 - Needs Rust 1.100 or newer.
 
