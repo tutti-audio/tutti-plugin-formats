@@ -322,6 +322,12 @@ impl Component {
         (status == 0).then(|| version.into())
     }
 
+    /// Whether the unit is of version 2, in whatever process it is. The system's class for one,
+    /// `AUAudioUnitV2Bridge`, is what this process has only when the unit is loaded here.
+    pub(crate) fn is_version_2(&self) -> bool {
+        !self.flags.contains(ComponentFlags::IS_V3_AUDIO_UNIT)
+    }
+
     /// The description that instantiates exactly this unit.
     pub(crate) fn description(&self) -> AudioComponentDescription {
         AudioComponentDescription {

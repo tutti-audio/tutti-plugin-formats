@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use objc2::msg_send;
-use objc2::rc::{Retained, autoreleasepool};
+use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2_audio_toolbox::AUAudioUnit;
 use objc2_foundation::{NSArray, NSNumber, NSObjectNSKeyValueCoding, NSString, ns_string};
 use tutti_buffers::MaxBlock;
@@ -161,8 +161,7 @@ impl Drop for Inner {
 ///
 /// # When the unit is closed
 ///
-/// The system closes a version 2 unit in this process a quarter of a second after the last of these
-/// is dropped: its
+/// The system closes a version 2 unit a quarter of a second after the last of these is dropped: its
 /// plugin, parameters, views and requests for one. This happens when the main thread's loop turns.
 /// The unit's last events may still be on their way, and would crash the program if the unit were
 /// gone. A unit that is still waiting when the program ends is never closed.
@@ -204,6 +203,13 @@ impl<S: State> Plugin<S> {
     pub fn is_loaded_in_process(&self) -> bool {
         // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
         unsafe { self.inner.unit.isLoadedInProcess() }
+    }
+
+    /// For this crate's tests: a check that says whether the unit's object still exists.
+    #[doc(hidden)]
+    pub fn unit_alive_check(&self) -> impl Fn() -> bool + use<S> {
+        let unit = Weak::from_retained(self.unit());
+        move || unit.load().is_some()
     }
 
     /// Returns the buses that take audio.
@@ -281,7 +287,8 @@ impl<S: State> Plugin<S> {
     ///
     /// When a version 2 unit in this process takes a state or a preset, from the host or in its own
     /// window, every parameter is here with its new value, a moment later. A version 3 unit sends
-    /// [`Notices::PARAMETER_VALUES`] for that.
+    /// [`Notices::PARAMETER_VALUES`] for that. A version 2 unit in another process is promised to
+    /// do neither: read [`Parameter::value`](crate::Parameter::value).
     ///
     /// See [`take_notices`](Self::take_notices) for an example.
     #[must_use]
@@ -407,12 +414,12 @@ impl Plugin<Inactive> {
         notify: Arc<Notify>,
     ) -> Self {
         Self::wrap(Box::new(Inner {
-            observation: Observation::new(&unit, notify),
+            observation: Observation::new(&unit, component.is_version_2(), notify),
             id,
             component,
             rendering: None,
             used: Cell::new(false),
-            unit: SharedUnit::new(unit),
+            unit: SharedUnit::new(unit, component.is_version_2()),
         }))
     }
 
