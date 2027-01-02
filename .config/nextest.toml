@@ -9,3 +9,7 @@ fail-fast = false
 [[profile.default.overrides]]
 filter = 'package(tutti-au) & binary(host) & test(/^separate::/)'
 success-output = 'immediate'
+
+[[profile.default.overrides]]
+filter = 'test(probe::)'
+success-output = 'immediate'
