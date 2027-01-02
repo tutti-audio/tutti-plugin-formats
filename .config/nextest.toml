@@ -2,3 +2,10 @@
 # milliseconds, so a limit this generous never judges speed.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+# One run tells of every failure: a system's own test runs only on its runner.
+fail-fast = false
+
+# What these print is what they are for: how far a unit in a separate process differs, and its time.
+[[profile.default.overrides]]
+filter = 'package(tutti-au) & binary(host) & test(/^separate::/)'
+success-output = 'immediate'

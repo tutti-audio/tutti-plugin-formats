@@ -23,6 +23,7 @@ mod load;
 mod notices;
 mod parameters;
 mod render;
+mod separate;
 mod state;
 mod support;
 mod view;
@@ -35,6 +36,7 @@ pub(crate) fn trials() -> Vec<Trial> {
         notices::trials(),
         parameters::trials(),
         render::trials(),
+        separate::trials(),
         state::trials(),
         view::trials(),
     ]

@@ -7,7 +7,6 @@ use objc2::rc::Retained;
 use objc2_audio_toolbox::AUAudioUnit;
 
 use crate::main_object::release_later;
-use crate::v2::V2;
 
 /// A unit, shared by the plugin and what may outlive it (a parameter, a view), with the app's value
 /// for [`Plugin::keep_until_destroyed`](crate::Plugin::keep_until_destroyed).
@@ -18,13 +17,15 @@ pub(crate) struct SharedUnit(Rc<Shared>);
 
 struct Shared {
     unit: Retained<AUAudioUnit>,
+    is_version_2: bool,
     kept: OnceCell<Box<dyn Any + Send>>,
 }
 
 impl SharedUnit {
-    pub(crate) fn new(unit: Retained<AUAudioUnit>) -> Self {
+    pub(crate) fn new(unit: Retained<AUAudioUnit>, is_version_2: bool) -> Self {
         Self(Rc::new(Shared {
             unit,
+            is_version_2,
             kept: OnceCell::new(),
         }))
     }
@@ -45,7 +46,7 @@ impl Deref for SharedUnit {
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        if V2::new(&self.unit).is_some() {
+        if self.is_version_2 {
             release_later(Retained::clone(&self.unit));
         }
     }

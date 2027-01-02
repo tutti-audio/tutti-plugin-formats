@@ -218,7 +218,7 @@ parameter_units! {
 ///
 /// [`Plugin::parameters`](crate::Plugin::parameters) lists them. During playback, send
 /// [`ParameterEvent`](crate::ParameterEvent)s to the processor instead of setting the value here;
-/// they take effect at a frame.
+/// each is sent for a frame of a block, though a unit may apply it at the block's start.
 ///
 /// Apple's interface states no default value; the value a new plugin starts with stands for it. A
 /// parameter keeps the unit alive, also after its plugin is dropped.
@@ -429,6 +429,11 @@ impl Parameter {
     }
 
     /// Returns the current value.
+    ///
+    /// For a unit in another process this is the system's copy of the value. With Apple's low-pass
+    /// on macOS 26 it followed a change that a [`ParameterEvent`](crate::ParameterEvent) made in a
+    /// block. With its delay and low-pass it gave a restored state's values at once. Apple states
+    /// neither.
     #[must_use]
     pub fn value(&self) -> f32 {
         let value = V2::new(&self.unit).and_then(|unit| unit.value(self.address()));

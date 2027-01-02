@@ -25,7 +25,6 @@ use tutti_rt_lock::Mutex;
 
 use crate::events::ParameterAddress;
 use crate::host::Notify;
-use crate::v2::V2;
 
 bitflags! {
     /// What changed in a plugin since the last
@@ -47,7 +46,8 @@ bitflags! {
     pub struct Notices: u32 {
         /// The parameters are others: list them [again](crate::Plugin::parameters).
         const PARAMETERS = 1 << 0;
-        /// Any parameter may have another value: a version 3 unit took a state or a preset.
+        /// Any parameter may have another value: a version 3 unit, or a unit in another process,
+        /// took a state or a preset.
         const PARAMETER_VALUES = 1 << 1;
         /// The [latency](crate::Plugin::latency).
         const LATENCY = 1 << 2;
@@ -79,15 +79,16 @@ const OBSERVED: [(&str, Notices); 7] = [
     ("currentPreset", Notices::CURRENT_PRESET),
 ];
 
-/// The properties to observe on `unit`.
+/// The properties to observe on a unit.
 ///
-/// The system never releases a version 2 unit whose `allParameterValues` was observed, also after
-/// the observer is removed. Such a unit does not announce the property anyway.
-fn observed(unit: &Retained<AUAudioUnit>) -> impl Iterator<Item = (&'static str, Notices)> {
-    let is_v2 = V2::new(unit).is_some();
+/// The system never releases a version 2 unit in this process whose `allParameterValues` was
+/// observed, also after the observer is removed. Such a unit does not announce the property anyway.
+/// One in another process is released all the same. Both were seen on macOS 26, with AUDelay and
+/// AUSampler.
+fn observed(is_version_2_here: bool) -> impl Iterator<Item = (&'static str, Notices)> {
     OBSERVED
         .into_iter()
-        .filter(move |&(_, notice)| !(is_v2 && notice == Notices::PARAMETER_VALUES))
+        .filter(move |&(_, notice)| !(is_version_2_here && notice == Notices::PARAMETER_VALUES))
 }
 
 /// What happened to a parameter in the unit or its window.
@@ -278,6 +279,8 @@ impl Drop for ObservedTree {
 
 /// The observers on one unit, removed when this is dropped.
 pub(crate) struct Observation {
+    /// Says which properties are observed.
+    is_version_2_here: bool,
     record: Arc<Record>,
     /// Before the unit, so that its observer is removed while the unit lives.
     tree: RefCell<Option<ObservedTree>>,
@@ -289,7 +292,11 @@ pub(crate) struct Observation {
 }
 
 impl Observation {
-    pub(crate) fn new(unit: &Retained<AUAudioUnit>, notify: Arc<Notify>) -> Self {
+    pub(crate) fn new(
+        unit: &Retained<AUAudioUnit>,
+        is_version_2_here: bool,
+        notify: Arc<Notify>,
+    ) -> Self {
         let record = Arc::new(Record::new(notify));
         let observer = Observer::alloc().set_ivars(Ivars {
             record: Arc::clone(&record),
@@ -303,7 +310,7 @@ impl Observation {
         unsafe {
             let name =
                 &*ptr::from_ref(kAudioComponentInstanceInvalidationNotification).cast::<NSString>();
-            for (key, notice) in observed(unit) {
+            for (key, notice) in observed(is_version_2_here) {
                 unit.addObserver_forKeyPath_options_context(
                     &observer,
                     &NSString::from_str(key),
@@ -319,6 +326,7 @@ impl Observation {
             );
         }
         let this = Self {
+            is_version_2_here,
             record,
             unit: Retained::clone(unit),
             observer,
@@ -384,7 +392,7 @@ impl Drop for Observation {
         // The notification center lets go of an observer that is freed by itself.
         // SAFETY: each was added once, by `new`.
         unsafe {
-            for (key, _) in observed(&self.unit) {
+            for (key, _) in observed(self.is_version_2_here) {
                 self.unit
                     .removeObserver_forKeyPath(&self.observer, &NSString::from_str(key));
             }

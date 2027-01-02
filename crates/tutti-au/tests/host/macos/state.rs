@@ -1,7 +1,9 @@
-use tutti_au::{Error, ErrorKind, Inactive, Plugin, Preset, Status};
+use tutti_au::{
+    ComponentId, Error, ErrorKind, FourCc, Inactive, Plugin, Preset, Status, component_type,
+};
 use tutti_au_test_plugin::{MUSIC_EFFECT, V2_EFFECT, Variant};
 
-use super::support::{load, test_unit};
+use super::support::{apple, instantiate, load, test_unit};
 
 trials!(
     a_state_restores_the_values_it_was_saved_with,
@@ -12,6 +14,7 @@ trials!(
     a_users_preset_is_saved_read_set_and_deleted,
     a_users_preset_of_a_version_2_unit_is_refused,
     a_list_the_unit_answers_with_nil_is_empty,
+    a_state_says_which_unit_it_is_of,
 );
 
 fn a_list_the_unit_answers_with_nil_is_empty() {
@@ -31,6 +34,27 @@ fn a_list_the_unit_answers_with_nil_is_empty() {
 const NO_DATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>version</key><integer>0</integer></dict></plist>"#;
+
+fn a_state_says_which_unit_it_is_of() {
+    for id in [
+        apple(component_type::EFFECT, *b"dely"),
+        apple(FourCc::new(*b"aumu"), *b"dls "),
+    ] {
+        let plugin = instantiate(id).expect("Apple's unit");
+        for state in [plugin.full_state(), plugin.full_state_for_document()] {
+            let state = state.expect("a state");
+            assert_eq!(ComponentId::from_state(&state).unwrap(), Some(id));
+        }
+    }
+    assert_eq!(ComponentId::from_state(NO_DATA.as_bytes()).unwrap(), None);
+    // Codes that do not fit in 32 bits name no unit.
+    let codes = ["type", "subtype", "manufacturer"]
+        .map(|key| format!("<key>{key}</key><integer>4294967297</integer>"));
+    let too_large = NO_DATA.replace("<dict>", &format!("<dict>{}", codes.concat()));
+    assert_eq!(ComponentId::from_state(too_large.as_bytes()).unwrap(), None);
+    let error = ComponentId::from_state(b"no state").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+}
 
 const INVALID_VALUE: Status = Status::new(-10851);
 

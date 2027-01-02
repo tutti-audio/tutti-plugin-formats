@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use objc2::msg_send;
-use objc2::rc::{Retained, autoreleasepool};
+use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2_audio_toolbox::AUAudioUnit;
 use objc2_foundation::{NSArray, NSNumber, NSObjectNSKeyValueCoding, NSString, ns_string};
 use tutti_buffers::MaxBlock;
@@ -194,13 +194,22 @@ impl<S: State> Plugin<S> {
         self.inner.component
     }
 
-    /// Returns `true` if the unit's code runs in this process.
+    /// Returns `true` if the unit is loaded in this process (`isLoadedInProcess`), where it then
+    /// renders.
     ///
-    /// A version 3 unit usually runs in its extension's process.
+    /// When it is `false`, another process renders it. This is what the system did, whatever
+    /// [`AudioUnitProcess`](crate::AudioUnitProcess) asked for.
     #[must_use]
     pub fn is_loaded_in_process(&self) -> bool {
         // SAFETY: a property read on the main thread, as `Plugin` is `!Send`.
         unsafe { self.inner.unit.isLoadedInProcess() }
+    }
+
+    /// For this crate's tests: a check that says whether the unit's object still exists.
+    #[doc(hidden)]
+    pub fn unit_alive_check(&self) -> impl Fn() -> bool + use<S> {
+        let unit = Weak::from_retained(self.unit());
+        move || unit.load().is_some()
     }
 
     /// Returns the buses that take audio.
@@ -266,6 +275,9 @@ impl<S: State> Plugin<S> {
     ///     }
     /// }
     /// ```
+    ///
+    /// A version 2 unit in this process never sends [`Notices::PARAMETER_VALUES`]: its new values
+    /// are [edits](Self::take_edits). One in another process sends it, as seen on macOS 26.
     #[must_use]
     pub fn take_notices(&self) -> Notices {
         self.inner.observation.take_notices()
@@ -276,9 +288,15 @@ impl<S: State> Plugin<S> {
     /// The changes of one parameter are in order. Of values that follow each other, only the last
     /// is given. The system does not keep the order between parameters.
     ///
-    /// When a version 2 unit takes a state or a preset, from the host or in its own window, every
-    /// parameter is here with its new value, a moment later. A version 3 unit sends
-    /// [`Notices::PARAMETER_VALUES`] for that.
+    /// When a version 2 unit in this process takes a state or a preset, from the host or in its own
+    /// window, every parameter is here with its new value, a moment later. A version 3 unit sends
+    /// [`Notices::PARAMETER_VALUES`] for that: read the values then, with
+    /// [`Parameter::value`](crate::Parameter::value).
+    ///
+    /// A version 2 unit in another process sends that notice too. On macOS 26, with Apple's units,
+    /// a state that the host set brought no edit, and a factory preset brought edits beside the
+    /// notice. A change that a [`ParameterEvent`](crate::ParameterEvent) made in a block of such a
+    /// unit can come back as an edit.
     ///
     /// See [`take_notices`](Self::take_notices) for an example.
     #[must_use]
@@ -404,12 +422,17 @@ impl Plugin<Inactive> {
         notify: Arc<Notify>,
     ) -> Self {
         Self::wrap(Box::new(Inner {
-            observation: Observation::new(&unit, notify),
+            observation: Observation::new(
+                &unit,
+                // SAFETY: a property read on the main thread, where `Plugin::new` runs.
+                component.is_version_2() && unsafe { unit.isLoadedInProcess() },
+                notify,
+            ),
             id,
             component,
             rendering: None,
             used: Cell::new(false),
-            unit: SharedUnit::new(unit),
+            unit: SharedUnit::new(unit, component.is_version_2()),
         }))
     }
 
@@ -488,7 +511,8 @@ impl Plugin<Inactive> {
     /// Returns [`Failed`], which holds the plugin, still inactive, and an error of kind:
     ///
     /// - [`Refused`](crate::ErrorKind::Refused) if the unit does not take a bus's format, or cannot
-    ///   allocate what it needs.
+    ///   allocate what it needs. A unit in another process may refuse a short `max_frames` for this
+    ///   reason: see [`Component::instantiate_in`](crate::Component::instantiate_in).
     /// - [`Malformed`](crate::ErrorKind::Malformed) if the unit has no way to render, or a bus's
     ///   layout has another number of channels than the bus.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput) if Apple has no layout for a bus's

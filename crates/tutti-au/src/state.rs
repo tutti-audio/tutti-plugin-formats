@@ -9,8 +9,10 @@ use objc2_foundation::{
     NSPropertyListSerialization, NSString,
 };
 
+use crate::component::ComponentId;
 use crate::error::{Error, ErrorKind};
 use crate::events::ParameterAddress;
+use crate::four_cc::FourCc;
 use crate::parameter::Parameter;
 use crate::plugin::{Plugin, State};
 use crate::preset::Preset;
@@ -97,8 +99,8 @@ impl<S: State> Plugin<S> {
     ///
     /// - [`ErrorKind::InvalidInput`] when the bytes are no property list of a dictionary; the unit
     ///   is not asked.
-    /// - [`ErrorKind::Refused`] with the status of a version 2 unit that did not take the state. A
-    ///   version 3 unit has no way to say so.
+    /// - [`ErrorKind::Refused`] with the status of a version 2 unit in this process that did not
+    ///   take the state. A version 3 unit, and one in another process, has no way to say so.
     ///
     /// See [`full_state_for_document`](Self::full_state_for_document) for an example.
     pub fn set_full_state_for_document(&mut self, state: &[u8]) -> Result<(), Error> {
@@ -277,9 +279,9 @@ impl<S: State> Plugin<S> {
     ///
     /// # Errors
     ///
-    /// Returns an error of kind [`ErrorKind::Refused`], with the status of a version 2 unit that
-    /// did not take it, or when its user's preset cannot be read. A version 3 unit has no way to
-    /// say so.
+    /// Returns an error of kind [`ErrorKind::Refused`], with the status of a version 2 unit in this
+    /// process that did not take it, or when its user's preset cannot be read. A version 3 unit,
+    /// and one in another process, has no way to say so.
     ///
     /// # Examples
     ///
@@ -312,6 +314,55 @@ impl<S: State> Plugin<S> {
                 Ok(())
             }
         }
+    }
+}
+
+impl ComponentId {
+    /// Returns the unit a saved state says it is of.
+    ///
+    /// The state is a property list that [`Plugin::full_state`] or
+    /// [`Plugin::full_state_for_document`] returned, or the contents of an `.aupreset` file. The
+    /// answer is `None` when the state does not say: it lacks the type, subtype or manufacturer.
+    ///
+    /// A version 3 unit, and one in another process, does not tell you that it refused a state.
+    /// Compare the answer with [`Component::id`](crate::Component::id) before you give it one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind [`ErrorKind::InvalidInput`] when the bytes are no property list of
+    /// a dictionary.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_au::{ComponentId, Plugin};
+    ///
+    /// fn is_of_another(plugin: &Plugin, saved: &[u8]) -> Result<bool, tutti_au::Error> {
+    ///     let id = plugin.component().id();
+    ///     Ok(ComponentId::from_state(saved)?.is_some_and(|saved_id| saved_id != id))
+    /// }
+    /// ```
+    pub fn from_state(state: &[u8]) -> Result<Option<ComponentId>, Error> {
+        autoreleasepool(|_| {
+            let state = from_bytes(state)?;
+            // The keys are `kAUPresetTypeKey` and its neighbours, each a 32-bit number, which is
+            // written as a signed one.
+            let code = |key: &str| {
+                let value = state.objectForKey(&NSString::from_str(key))?;
+                let number = value.downcast_ref::<NSNumber>()?;
+                let number = number.as_i64();
+                let code = i32::try_from(number).map(i32::cast_unsigned);
+                Some(FourCc::from(code.or_else(|_| u32::try_from(number)).ok()?))
+            };
+            let id = || {
+                Some(ComponentId {
+                    kind: code("type")?,
+                    subtype: code("subtype")?,
+                    manufacturer: code("manufacturer")?,
+                })
+            };
+            Ok(id())
+        })
     }
 }
 
@@ -357,6 +408,6 @@ fn from_bytes(bytes: &[u8]) -> Result<Retained<Dictionary>, Error> {
         .map(|dictionary| unsafe { Retained::cast_unchecked(dictionary) })
         .ok_or(Error::new(
             ErrorKind::InvalidInput,
-            "set the state: the bytes are no property list of a dictionary",
+            "read the state: the bytes are no property list of a dictionary",
         ))
 }
