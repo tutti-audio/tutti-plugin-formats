@@ -3,12 +3,14 @@
 //! Every unit asked for a separate process is checked to be there. A system that cannot do that
 //! fails these tests: none is skipped.
 //!
-//! Blocks are rendered on a thread with real-time priority while the main thread turns its run
-//! loop, as in an app.
+//! Blocks are rendered on a thread with real-time priority. The main thread turns its run loop
+//! meanwhile, as in an app, except where two units render at once or one is dropped as it renders:
+//! there it waits.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
+use objc2::rc::autoreleasepool;
 use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_au::tutti_events::{Events, Timed};
@@ -19,8 +21,8 @@ use tutti_au::tutti_ump::{Message, Ump};
 use tutti_au::tutti_units::{Frame, SampleRate, Samples};
 use tutti_au::{
     Active, AudioBufferMut, AudioUnitProcess, Component, ComponentId, ErrorKind, Event, Failed,
-    FourCc, Host, Inactive, MidiEvent, Parameter, ParameterEvent, Plugin, Process, Processor,
-    State, component_type,
+    FourCc, Host, Inactive, MidiEvent, Parameter, ParameterEvent, Plugin, Preset, Process,
+    Processor, State, component_type,
 };
 
 use super::allocations::count;
@@ -45,6 +47,10 @@ trials!(
     two_units_render_at_a_time,
     a_unit_dropped_while_loading_leaves_the_next_one_working,
     a_unit_dropped_while_it_renders_ends_its_processor,
+    a_dropped_unit_is_released,
+    a_state_a_unit_does_not_take,
+    the_edits_after_a_state,
+    a_value_a_block_brings,
     a_block_allocates_and_frees_nothing_on_this_side,
     the_time_of_a_block_in_each_process,
 );
@@ -108,6 +114,12 @@ fn load_in(id: ComponentId, process: AudioUnitProcess) -> Plugin<Inactive> {
 fn load_both(id: ComponentId) -> [Plugin<Inactive>; 2] {
     [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate]
         .map(|process| load_in(id, process))
+}
+
+/// Turns the main run loop for `duration`.
+fn turn_for(duration: Duration) {
+    let until = Instant::now() + duration;
+    turn_until("time stands", || Instant::now() >= until);
 }
 
 /// Which of the two a unit is, for a failure's message.
@@ -787,6 +799,10 @@ fn a_state_saved_in_one_process_restores_in_the_other() {
                     NSRunLoop::mainRunLoop().runUntilDate(&soon);
                 }
                 let found = read(&target);
+                println!(
+                    "{id} to {to:?}: the values were read after {:?}",
+                    start.elapsed()
+                );
                 let what = format!("{id} from {from:?} to {to:?}, for a document {for_document}");
                 differences.check_that(found == expected, || {
                     format!("{what}: the values are {found:?}, not {expected:?}")
@@ -883,6 +899,7 @@ fn a_unit_dropped_while_it_renders_ends_its_processor() {
             set_realtime_priority(Duration::from_secs_f64(512.0 / 48_000.0));
             let input = vec![0.25; 2 * 512];
             let mut output = vec![0.0; 2 * 512];
+            let mut rendered_blocks = 0;
             for block in 0.. {
                 let rendered = processor.process(
                     Process::new(Samples::new(512), Frame::new(block * 512))
@@ -892,12 +909,14 @@ fn a_unit_dropped_while_it_renders_ends_its_processor() {
                         )]),
                 );
                 match rendered {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        rendered_blocks += 1;
+                        if rendered_blocks == 5 {
+                            started.send(()).unwrap();
+                        }
+                    }
                     Err(error) if error.kind() == ErrorKind::Busy => {}
                     Err(error) => return (error.kind(), error.to_string()),
-                }
-                if block == 4 {
-                    started.send(()).unwrap();
                 }
                 thread::sleep(Duration::from_micros(200));
             }
@@ -965,6 +984,159 @@ fn a_block_allocates_and_frees_nothing_on_this_side() {
         differences.check_that(counted == 0, || {
             format!("{id}: {counted} allocations and frees in 200 blocks")
         });
+    }
+    differences.assert_none();
+}
+
+/// A weak reference to each unit's object, in both processes, just loaded and after it was used.
+fn a_dropped_unit_is_released() {
+    let mut units = Vec::new();
+    for id in [delay(), sampler()] {
+        for process in [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate] {
+            for is_used in [false, true] {
+                // The main thread has no pool of its own here, as an app's has for each event.
+                let is_alive = autoreleasepool(|_| {
+                    let plugin = load_in(id, process);
+                    let is_alive = plugin.unit_alive_check();
+                    assert!(is_alive(), "the check sees a living unit");
+                    if is_used {
+                        use_and_drop(plugin);
+                    }
+                    is_alive
+                });
+                let what = format!("{id} loaded as {process:?}, used {is_used}");
+                units.push((what, is_alive));
+            }
+        }
+    }
+    let start = Instant::now();
+    while units.iter().any(|(_, is_alive)| is_alive()) && start.elapsed() < Duration::from_secs(10)
+    {
+        autoreleasepool(|_| turn_for(Duration::from_millis(50)));
+    }
+    let mut differences = Differences::default();
+    for (what, is_alive) in units {
+        differences.check_that(!is_alive(), || {
+            format!("{what}: dropped and never released")
+        });
+    }
+    differences.assert_none();
+}
+
+/// Lists and sets parameters, renders, reads what the unit told, and drops it all.
+fn use_and_drop(plugin: Plugin<Inactive>) {
+    let parameters = plugin.parameters();
+    if let Some(parameter) = parameters.first() {
+        parameter.set_value(parameter.value());
+    }
+    let (plugin, processor) = activate_at(plugin, 48_000.0, 512);
+    let mut recording = Recording::new(&plugin, processor);
+    on_audio_thread(|| (0..2).for_each(|_| recording.render(512, &[])));
+    let _ = (plugin.take_notices(), plugin.take_edits());
+}
+
+/// The delay's state is no state of the low-pass, which refuses it.
+fn a_state_a_unit_does_not_take() {
+    let delay = load_in(delay(), AudioUnitProcess::SystemDefault);
+    let states = [
+        delay.full_state().expect("a state"),
+        delay.full_state_for_document().expect("a state"),
+    ];
+    let mut differences = Differences::default();
+    for process in [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate] {
+        let mut target = load_in(lowpass(), process);
+        find_parameter(&target, LOWPASS_CUTOFF).set_value(300.0);
+        turn_for(Duration::from_millis(200));
+        for (state, for_document) in states.iter().zip([false, true]) {
+            let result = if for_document {
+                target.set_full_state_for_document(state)
+            } else {
+                target.set_full_state(state)
+            };
+            println!("{process:?}, for a document {for_document}: {result:?}");
+            // Only a unit in this process can be heard to refuse.
+            let as_documented = match process {
+                AudioUnitProcess::SystemDefault => result
+                    .as_ref()
+                    .is_err_and(|error| error.kind() == ErrorKind::Refused),
+                _ => result.is_ok(),
+            };
+            differences.check_that(as_documented, || {
+                format!("{process:?}, for a document {for_document}: {result:?}")
+            });
+        }
+        turn_for(Duration::from_millis(500));
+        let cutoff = find_parameter(&target, LOWPASS_CUTOFF).value();
+        differences.check_that(cutoff == 300.0, || {
+            format!("{process:?}: the refused state left the cutoff at {cutoff}")
+        });
+        // Printed only: which number a unit has no preset for is its own affair.
+        let preset = Preset {
+            number: 1000,
+            name: "None".to_owned(),
+        };
+        let result = target.set_current_preset(&preset);
+        println!("{process:?}, a preset the unit has not: {result:?}");
+    }
+    differences.assert_none();
+}
+
+/// What the host is told of the parameters after it sets a state. Only what the docs promise, of
+/// the unit in this process, is judged.
+fn the_edits_after_a_state() {
+    let source = load_in(lowpass(), AudioUnitProcess::SystemDefault);
+    find_parameter(&source, LOWPASS_CUTOFF).set_value(300.0);
+    let state = source.full_state_for_document().expect("a state");
+    let mut differences = Differences::default();
+    for process in [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate] {
+        let mut target = load_in(lowpass(), process);
+        let cutoff = find_parameter(&target, LOWPASS_CUTOFF).address();
+        turn_for(Duration::from_millis(500));
+        let _ = (target.take_notices(), target.take_edits());
+        target
+            .set_full_state_for_document(&state)
+            .expect("its own state");
+        turn_for(Duration::from_secs(1));
+        let (notices, edits) = (target.take_notices(), target.take_edits());
+        println!("{process:?} after a state: notices {notices:?}, edits {edits:?}");
+        if process == AudioUnitProcess::SystemDefault {
+            let is_told = edits
+                .iter()
+                .any(|edit| edit.address == cutoff && edit.value == 300.0);
+            differences.check_that(is_told, || format!("no edit of the cutoff: {edits:?}"));
+        }
+    }
+    differences.assert_none();
+}
+
+/// What a parameter reads after an event of a block. The separate unit's is printed only: its docs
+/// promise nothing.
+fn a_value_a_block_brings() {
+    let mut differences = Differences::default();
+    for process in [AudioUnitProcess::SystemDefault, AudioUnitProcess::Separate] {
+        let plugin = load_in(lowpass(), process);
+        let parameter = find_parameter(&plugin, LOWPASS_CUTOFF);
+        let events = [Timed::new(
+            Samples::new(10),
+            Event::from(ParameterEvent {
+                address: parameter.address(),
+                value: 200.0,
+                ramp: Samples::ZERO,
+            }),
+        )];
+        let (plugin, processor) = activate_at(plugin, 48_000.0, 512);
+        let mut recording = Recording::new(&plugin, processor);
+        on_audio_thread(|| {
+            recording.render(512, &events);
+            recording.render(512, &[]);
+        });
+        turn_for(Duration::from_secs(1));
+        let value = parameter.value();
+        let edits = plugin.take_edits();
+        println!("{process:?}: the cutoff reads {value} after an event of 200; edits {edits:?}");
+        if process == AudioUnitProcess::SystemDefault {
+            differences.check_that(value == 200.0, || format!("the cutoff reads {value}"));
+        }
     }
     differences.assert_none();
 }
