@@ -80,13 +80,14 @@ const OBSERVED: [(&str, Notices); 7] = [
 
 /// The properties to observe on a unit.
 ///
-/// The system never releases a version 2 unit whose `allParameterValues` was observed, also after
-/// the observer is removed. Such a unit does not announce the property anyway. This was seen with
-/// units in this process; `a_dropped_unit_is_released` prints what a separate one does.
-fn observed(is_version_2: bool) -> impl Iterator<Item = (&'static str, Notices)> {
+/// The system never releases a version 2 unit in this process whose `allParameterValues` was
+/// observed, also after the observer is removed. Such a unit does not announce the property anyway.
+/// One in another process is released all the same. Both were seen on macOS 26, with AUDelay and
+/// AUSampler.
+fn observed(is_version_2_here: bool) -> impl Iterator<Item = (&'static str, Notices)> {
     OBSERVED
         .into_iter()
-        .filter(move |&(_, notice)| !(is_version_2 && notice == Notices::PARAMETER_VALUES))
+        .filter(move |&(_, notice)| !(is_version_2_here && notice == Notices::PARAMETER_VALUES))
 }
 
 /// What happened to a parameter in the unit or its window.
@@ -278,7 +279,7 @@ impl Drop for ObservedTree {
 /// The observers on one unit, removed when this is dropped.
 pub(crate) struct Observation {
     /// Says which properties are observed.
-    is_version_2: bool,
+    is_version_2_here: bool,
     record: Arc<Record>,
     /// Before the unit, so that its observer is removed while the unit lives.
     tree: RefCell<Option<ObservedTree>>,
@@ -292,7 +293,7 @@ pub(crate) struct Observation {
 impl Observation {
     pub(crate) fn new(
         unit: &Retained<AUAudioUnit>,
-        is_version_2: bool,
+        is_version_2_here: bool,
         notify: Arc<Notify>,
     ) -> Self {
         let record = Arc::new(Record::new(notify));
@@ -308,7 +309,7 @@ impl Observation {
         unsafe {
             let name =
                 &*ptr::from_ref(kAudioComponentInstanceInvalidationNotification).cast::<NSString>();
-            for (key, notice) in observed(is_version_2) {
+            for (key, notice) in observed(is_version_2_here) {
                 unit.addObserver_forKeyPath_options_context(
                     &observer,
                     &NSString::from_str(key),
@@ -324,7 +325,7 @@ impl Observation {
             );
         }
         let this = Self {
-            is_version_2,
+            is_version_2_here,
             record,
             unit: Retained::clone(unit),
             observer,
@@ -390,7 +391,7 @@ impl Drop for Observation {
         // The notification center lets go of an observer that is freed by itself.
         // SAFETY: each was added once, by `new`.
         unsafe {
-            for (key, _) in observed(self.is_version_2) {
+            for (key, _) in observed(self.is_version_2_here) {
                 self.unit
                     .removeObserver_forKeyPath(&self.observer, &NSString::from_str(key));
             }

@@ -182,8 +182,8 @@
 //! offers: there is one [`Plugin`], and which version a unit is shows only in its
 //! [`ComponentFlags`].
 //!
-//! Left to the system, a version 2 unit runs in your program and a version 3 unit usually in a
-//! process of its own. [`Component::instantiate_in`] asks for a separate process, and
+//! Left to the system, a version 2 unit usually runs in your program and a version 3 unit usually
+//! in a process of its own. [`Component::instantiate_in`] asks for a separate process, and
 //! [`Plugin::is_loaded_in_process`] tells where the unit is.
 //!
 //! These are not offered:

@@ -205,11 +205,11 @@ impl<S: State> Plugin<S> {
         unsafe { self.inner.unit.isLoadedInProcess() }
     }
 
-    /// For this crate's tests: a weak reference to the unit's object, to see when it is released.
+    /// For this crate's tests: a check that says whether the unit's object still exists.
     #[doc(hidden)]
-    #[must_use]
-    pub fn weak_unit(&self) -> Weak<AUAudioUnit> {
-        Weak::from_retained(self.unit())
+    pub fn unit_alive_check(&self) -> impl Fn() -> bool + use<S> {
+        let unit = Weak::from_retained(self.unit());
+        move || unit.load().is_some()
     }
 
     /// Returns the buses that take audio.
@@ -415,7 +415,12 @@ impl Plugin<Inactive> {
         notify: Arc<Notify>,
     ) -> Self {
         Self::wrap(Box::new(Inner {
-            observation: Observation::new(&unit, component.is_version_2(), notify),
+            observation: Observation::new(
+                &unit,
+                // SAFETY: a property read on the main thread, where `Plugin::new` runs.
+                component.is_version_2() && unsafe { unit.isLoadedInProcess() },
+                notify,
+            ),
             id,
             component,
             rendering: None,

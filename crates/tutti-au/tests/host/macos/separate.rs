@@ -11,12 +11,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use std::ffi::c_void;
+use std::sync::mpsc;
 
-use objc2::rc::{Retained, autoreleasepool};
+use block2::RcBlock;
+use objc2::rc::{Retained, Weak, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, define_class, msg_send};
+use objc2_audio_toolbox::{
+    AUAudioUnit, AudioComponentDescription, AudioComponentInstantiationOptions,
+};
 use objc2_foundation::{
-    NSDate, NSDictionary, NSKeyValueObservingOptions, NSObject,
+    NSDate, NSDictionary, NSError, NSKeyValueObservingOptions, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSRunLoop, NSString, ns_string,
 };
 use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
@@ -995,11 +1000,13 @@ fn a_block_allocates_and_frees_nothing_on_this_side() {
     differences.assert_none();
 }
 
-/// A weak reference to each unit's object, in both processes, just loaded and after it was used.
+/// Whether each unit's object is released, in both processes, just loaded and after it was used,
+/// with the crate's own observation of it. The check is a weak reference, which sees the object in
+/// this process and not what Apple's process frees.
 ///
-/// The controls are units whose `allParameterValues` is observed by hand, which the crate does not
-/// do for a version 2 unit: whether they are released is printed and not judged, as Apple may
-/// change it. A control that stays alive shows that the check sees such a unit.
+/// The controls are units made here, with and without an observer of `allParameterValues`: whether
+/// they are released is printed and not judged, as Apple may change it. One that stays alive with
+/// the observer alone shows that the check sees such a unit.
 fn a_dropped_unit_is_released() {
     let mut units = Vec::new();
     let mut controls = Vec::new();
@@ -1009,41 +1016,42 @@ fn a_dropped_unit_is_released() {
                 // The main thread has no pool of its own here, as an app's has for each event.
                 let unit = autoreleasepool(|_| {
                     let plugin = load_in(id, process);
-                    let unit = plugin.weak_unit();
-                    assert!(unit.load().is_some(), "the check sees a living unit");
+                    let is_alive = plugin.unit_alive_check();
+                    assert!(is_alive(), "the check sees a living unit");
                     if is_used {
                         use_and_drop(plugin);
                     }
-                    unit
+                    is_alive
                 });
                 units.push((format!("{id} loaded as {process:?}, used {is_used}"), unit));
             }
-            let unit = autoreleasepool(|_| {
-                let plugin = load_in(id, process);
-                let unit = plugin.weak_unit();
-                observe_and_let_go(&unit.load().expect("a living unit"));
-                use_and_drop(plugin);
-                unit
-            });
-            controls.push((format!("{id} loaded as {process:?}"), unit));
+            for is_observed in [false, true] {
+                let unit = autoreleasepool(|_| {
+                    let unit = bare_unit(id, process);
+                    let weak = Weak::from_retained(&unit);
+                    use_bare_unit(&unit, is_observed);
+                    weak
+                });
+                let observed = if is_observed { "" } else { "not " };
+                let what = format!("{id} made as {process:?}, {observed}observed");
+                controls.push((what, unit));
+            }
         }
     }
     let start = Instant::now();
-    while units
-        .iter()
-        .chain(&controls)
-        .any(|(_, unit)| unit.load().is_some())
+    while (units.iter().any(|(_, is_alive)| is_alive())
+        || controls.iter().any(|(_, unit)| unit.load().is_some()))
         && start.elapsed() < Duration::from_secs(5)
     {
         autoreleasepool(|_| turn_for(Duration::from_millis(50)));
     }
     for (what, unit) in controls {
         let is_alive = unit.load().is_some();
-        println!("control, {what}, allParameterValues observed: still alive {is_alive}");
+        println!("control, {what}: still alive {is_alive}");
     }
     let mut differences = Differences::default();
-    for (what, unit) in units {
-        differences.check_that(unit.load().is_none(), || {
+    for (what, is_alive) in units {
+        differences.check_that(!is_alive(), || {
             format!("{what}: dropped and never released")
         });
     }
@@ -1068,6 +1076,62 @@ define_class!(
         }
     }
 );
+
+/// A unit made here through Apple's call, with nothing of the crate's on it.
+fn bare_unit(id: ComponentId, process: AudioUnitProcess) -> Retained<AUAudioUnit> {
+    let description = AudioComponentDescription {
+        componentType: id.kind.get(),
+        componentSubType: id.subtype.get(),
+        componentManufacturer: id.manufacturer.get(),
+        componentFlags: 0,
+        componentFlagsMask: 0,
+    };
+    let options = match process {
+        AudioUnitProcess::Separate => AudioComponentInstantiationOptions::LoadOutOfProcess,
+        _ => AudioComponentInstantiationOptions(0),
+    };
+    // The unit crosses the threads as an address, with one retain of its own.
+    let (send, receive) = mpsc::channel();
+    let completion = RcBlock::new(move |unit: *mut AUAudioUnit, _: *mut NSError| {
+        // SAFETY: the system passes a unit or null; it lives for the call and is retained here.
+        let unit = unsafe { Retained::retain(unit) };
+        let _ = send.send(unit.map(|unit| Retained::into_raw(unit) as usize));
+    });
+    // SAFETY: the block may be called on any thread, as what it holds is `Send`.
+    unsafe {
+        AUAudioUnit::instantiateWithComponentDescription_options_completionHandler(
+            description,
+            options,
+            &completion,
+        );
+    }
+    let mut answer = None;
+    turn_until("the system did not answer", || {
+        answer = receive.try_recv().ok();
+        answer.is_some()
+    });
+    let unit = answer
+        .flatten()
+        .unwrap_or_else(|| panic!("the system did not load {id}"));
+    // SAFETY: the address of the unit retained above, taken back once.
+    unsafe { Retained::from_raw(unit as *mut AUAudioUnit) }.expect("a unit")
+}
+
+/// Reads the unit's parameters and gets it ready to render, as a use of it does, and observes it if
+/// `is_observed`.
+fn use_bare_unit(unit: &AUAudioUnit, is_observed: bool) {
+    // SAFETY: calls on the main thread, on a unit that lives.
+    unsafe {
+        let _ = unit.parameterTree();
+        unit.allocateRenderResourcesAndReturnError()
+            .expect("render resources");
+    }
+    if is_observed {
+        observe_and_let_go(unit);
+    }
+    // SAFETY: as above.
+    unsafe { unit.deallocateRenderResources() };
+}
 
 /// Adds an observer of `allParameterValues` to the unit, and removes it again.
 fn observe_and_let_go(unit: &NSObject) {
@@ -1146,8 +1210,9 @@ fn a_state_a_unit_does_not_take() {
     differences.assert_none();
 }
 
-/// What the host is told of the parameters after it sets a state. Only what the docs promise, of
-/// the unit in this process, is judged.
+/// What the host is told of the parameters after it sets a state, then a factory preset, and after
+/// an event of a block changed one. Only what the docs promise, of a state in the unit in this
+/// process, is judged.
 fn the_edits_after_a_state() {
     let source = load_in(lowpass(), AudioUnitProcess::SystemDefault);
     find_parameter(&source, LOWPASS_CUTOFF).set_value(300.0);
@@ -1170,8 +1235,47 @@ fn the_edits_after_a_state() {
                 .any(|edit| edit.address == cutoff && edit.value == 300.0);
             differences.check_that(is_told, || format!("no edit of the cutoff: {edits:?}"));
         }
+        print_what_an_event_tells(target, process);
+        print_what_a_preset_tells(process);
     }
     differences.assert_none();
+}
+
+/// Renders an event of the low-pass's cutoff, and prints what the host is told.
+fn print_what_an_event_tells(plugin: Plugin<Inactive>, process: AudioUnitProcess) {
+    let events = [Timed::new(
+        Samples::new(10),
+        Event::from(ParameterEvent {
+            address: find_parameter(&plugin, LOWPASS_CUTOFF).address(),
+            value: 200.0,
+            ramp: Samples::ZERO,
+        }),
+    )];
+    let (plugin, processor) = activate_at(plugin, 48_000.0, 512);
+    let _ = (plugin.take_notices(), plugin.take_edits());
+    let mut recording = Recording::new(&plugin, processor);
+    on_audio_thread(|| {
+        recording.render(512, &events);
+        recording.render(512, &[]);
+    });
+    turn_for(Duration::from_secs(1));
+    let (notices, edits) = (plugin.take_notices(), plugin.take_edits());
+    println!("{process:?} after an event: notices {notices:?}, edits {edits:?}");
+}
+
+/// Sets a factory preset of Apple's matrix reverb, and prints what the host is told.
+fn print_what_a_preset_tells(process: AudioUnitProcess) {
+    let mut plugin = load_in(apple(component_type::EFFECT, *b"mrev"), process);
+    let preset = plugin.factory_presets().pop().expect("a factory preset");
+    turn_for(Duration::from_millis(500));
+    let _ = (plugin.take_notices(), plugin.take_edits());
+    plugin.set_current_preset(&preset).expect("its own preset");
+    turn_for(Duration::from_secs(1));
+    let (notices, edits) = (plugin.take_notices(), plugin.take_edits());
+    println!(
+        "{process:?} after a preset: notices {notices:?}, {} edits",
+        edits.len()
+    );
 }
 
 /// What a parameter reads after an event of a block. The separate unit's is printed only: its docs
