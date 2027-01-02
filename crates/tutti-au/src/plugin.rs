@@ -491,7 +491,8 @@ impl Plugin<Inactive> {
     /// Returns [`Failed`], which holds the plugin, still inactive, and an error of kind:
     ///
     /// - [`Refused`](crate::ErrorKind::Refused) if the unit does not take a bus's format, or cannot
-    ///   allocate what it needs.
+    ///   allocate what it needs. A unit in another process may refuse a short `max_frames` for this
+    ///   reason: see [`Component::instantiate_in`](crate::Component::instantiate_in).
     /// - [`Malformed`](crate::ErrorKind::Malformed) if the unit has no way to render, or a bus's
     ///   layout has another number of channels than the bus.
     /// - [`InvalidInput`](crate::ErrorKind::InvalidInput) if Apple has no layout for a bus's

@@ -107,6 +107,16 @@ impl Component {
     /// [`Plugin::is_loaded_in_process`] once the plugin is there, and drop it if that is not
     /// acceptable.
     ///
+    /// # The largest block of a separate unit
+    ///
+    /// A unit in another process may refuse to [activate](Plugin::activate) with a largest block
+    /// shorter than about half a millisecond. With Apple's delay and low-pass on macOS 26, 16
+    /// frames at 44.1 kHz and 32 at 96 kHz were refused, and 32 at 44.1 kHz and 64 at 96 kHz were
+    /// taken. Apple states no such limit, and where exactly it lies is not known.
+    ///
+    /// Activate with a larger largest block, such as 512 frames. The processor then renders shorter
+    /// blocks too.
+    ///
     /// # Platform-specific behavior
     ///
     /// This calls `AUAudioUnit`'s `instantiateWithComponentDescription:options:completionHandler:`.
