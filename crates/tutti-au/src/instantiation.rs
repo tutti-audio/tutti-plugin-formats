@@ -34,11 +34,11 @@ const INSTANTIATE: &str = "instantiate the unit";
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum AudioUnitProcess {
-    /// The system chooses: a version 2 unit goes in this process, a version 3 unit usually in its
-    /// extension's.
+    /// The system chooses: usually this process for a version 2 unit, and its extension's for a
+    /// version 3 unit.
     #[default]
     SystemDefault,
-    /// A process other than this one (`kAudioComponentInstantiation_LoadOutOfProcess`).
+    /// Asks for a process other than this one (`kAudioComponentInstantiation_LoadOutOfProcess`).
     Separate,
 }
 
@@ -103,16 +103,20 @@ impl Component {
     /// Starts making a plugin of this unit in the process asked for, and returns at once.
     ///
     /// Ask for [`Separate`](AudioUnitProcess::Separate) to keep a unit's sound code out of your
-    /// program. The plugin is used as any other. The system may not do as asked, so look at
-    /// [`Plugin::is_loaded_in_process`] once the plugin is there, and drop it if that is not
-    /// acceptable.
+    /// program. The system may not do as asked, so look at [`Plugin::is_loaded_in_process`] once
+    /// the plugin is there, and drop it if that is not acceptable.
+    ///
+    /// A separate plugin is used as any other, with the differences noted on
+    /// [`set_full_state_for_document`](Plugin::set_full_state_for_document),
+    /// [`take_edits`](Plugin::take_edits), [`Parameter::value`](crate::Parameter::value) and
+    /// [`v2_property`](Plugin::v2_property).
     ///
     /// # The largest block of a separate unit
     ///
-    /// A unit in another process may refuse to [activate](Plugin::activate) with a largest block
-    /// shorter than about half a millisecond. With Apple's delay and low-pass on macOS 26, 16
-    /// frames at 44.1 kHz and 32 at 96 kHz were refused, and 32 at 44.1 kHz and 64 at 96 kHz were
-    /// taken. Apple states no such limit, and where exactly it lies is not known.
+    /// A unit in another process may refuse to [activate](Plugin::activate) with a short largest
+    /// block. On macOS 26, Apple's delay refused 32 frames at 96 kHz. Apple's low-pass refused 16
+    /// frames at 44.1 kHz, and 16 and 32 at 96 kHz. Both took 32 at 44.1 kHz and 64 at 96 kHz.
+    /// Apple states no such limit, and where exactly it lies is not known.
     ///
     /// Activate with a larger largest block, such as 512 frames. The processor then renders shorter
     /// blocks too.

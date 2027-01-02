@@ -100,6 +100,9 @@ impl<S: State> Plugin<S> {
     /// - [`ErrorKind::Refused`] with the status of a version 2 unit in this process that did not
     ///   take the state. A version 3 unit, and one in another process, has no way to say so.
     ///
+    /// For a unit in another process, [`Parameter::value`](crate::Parameter::value) may give the
+    /// old values for a moment after this returns, once the main thread's loop has turned.
+    ///
     /// See [`full_state_for_document`](Self::full_state_for_document) for an example.
     pub fn set_full_state_for_document(&mut self, state: &[u8]) -> Result<(), Error> {
         autoreleasepool(|_| {

@@ -429,6 +429,10 @@ impl Parameter {
     }
 
     /// Returns the current value.
+    ///
+    /// For a unit in another process this is the system's copy of the value. A change that a
+    /// [`ParameterEvent`](crate::ParameterEvent) makes in a block may not reach it, and after a
+    /// state is set it may give the old value for a moment.
     #[must_use]
     pub fn value(&self) -> f32 {
         let value = V2::new(&self.unit).and_then(|unit| unit.value(self.address()));
