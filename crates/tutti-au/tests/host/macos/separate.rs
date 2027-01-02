@@ -9,6 +9,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use objc2::rc::autoreleasepool;
 use objc2_foundation::{NSDate, NSRunLoop};
 use tutti_au::tutti_buffers::{ChannelCount, MaxBlock, Planes, PlanesMut};
 use tutti_au::tutti_events::{Events, Timed};
@@ -18,9 +19,9 @@ use tutti_au::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_au::tutti_ump::{Message, Ump};
 use tutti_au::tutti_units::{Frame, SampleRate, Samples};
 use tutti_au::{
-    Active, AudioBufferMut, AudioUnitProcess, Component, ComponentId, ErrorKind, Event, FourCc,
-    Host, Inactive, MidiEvent, Parameter, ParameterEvent, Plugin, Process, Processor,
-    component_type,
+    Active, AudioBufferMut, AudioUnitProcess, Component, ComponentId, ErrorKind, Event, Failed,
+    FourCc, Host, Inactive, MidiEvent, Parameter, ParameterEvent, Plugin, Process, Processor,
+    State, component_type,
 };
 
 use super::allocations::count;
@@ -29,12 +30,21 @@ use super::support::{apple, enable_inputs, main_thread, turn_until};
 trials!(
     a_unit_asked_for_a_separate_process_is_not_loaded_in_this_one,
     parameters_are_the_same_in_both_processes,
+    separate_units_load_one_after_another,
+    separate_units_load_one_after_another_each_in_an_autorelease_pool,
+    many_separate_units_render_at_once,
+    blocks_of_16_frames_at_96000_hz_in_the_first_separate_unit,
+    blocks_of_32_frames_at_96000_hz_in_the_first_separate_unit,
+    blocks_of_64_frames_at_96000_hz_in_the_first_separate_unit,
+    blocks_of_128_frames_at_96000_hz_in_the_first_separate_unit,
+    blocks_of_16_frames_at_44100_hz_in_the_first_separate_unit,
+    small_blocks_within_a_larger_largest_block_sound_the_same,
     a_delay_sounds_the_same_at_every_block_size,
     a_lowpass_sounds_the_same_at_every_block_size,
     blocks_of_changing_sizes_sound_the_same,
     a_parameter_set_between_blocks_changes_the_sound_the_same,
-    a_parameter_event_takes_effect_at_the_same_frame,
-    a_note_sounds_the_same,
+    a_parameter_event_changes_the_sound_the_same,
+    a_note_starts_at_its_frame_and_sounds_the_same,
     latency_and_tail_time_are_the_same,
     a_unit_activates_again_after_it_is_deactivated,
     a_state_saved_in_one_process_restores_in_the_other,
@@ -107,10 +117,90 @@ fn load_both(id: ComponentId) -> [Plugin<Inactive>; 2] {
         .map(|process| load_in(id, process))
 }
 
-fn activate_at(plugin: Plugin<Inactive>, rate: f64, largest: usize) -> (Plugin<Active>, Processor) {
+/// Which of the two a unit is, for a failure's message.
+fn process_name<S: State>(plugin: &Plugin<S>) -> &'static str {
+    if plugin.is_loaded_in_process() {
+        "in this process"
+    } else {
+        "in a separate process"
+    }
+}
+
+/// Turns the main run loop for `duration`.
+fn turn_for(duration: Duration) {
+    let until = Instant::now() + duration;
+    turn_until("time stands", || Instant::now() >= until);
+}
+
+type Activation = Result<(Plugin<Active>, Processor), Failed>;
+
+fn activate_once(plugin: Plugin<Inactive>, rate: f64, largest: usize) -> Activation {
     let rate = SampleRate::new(rate).expect("a rate");
     let largest = MaxBlock::new(Samples::new(largest)).expect("a block size");
-    plugin.activate(rate, largest).expect("the unit activates")
+    plugin.activate(rate, largest)
+}
+
+/// Activates the unit. A refusal is answered with all that tells what kind of limit it is.
+fn try_activate(
+    plugin: Plugin<Inactive>,
+    rate: f64,
+    largest: usize,
+) -> Result<(Plugin<Active>, Processor), String> {
+    match activate_once(plugin, rate, largest) {
+        Ok(active) => Ok(active),
+        Err(failed) => Err(describe_refusal(failed, rate, largest)),
+    }
+}
+
+fn describe_refusal(failed: Failed, rate: f64, largest: usize) -> String {
+    let (mut plugin, error) = failed.into_parts();
+    let id = plugin.component().id();
+    let process = if plugin.is_loaded_in_process() {
+        AudioUnitProcess::SystemDefault
+    } else {
+        AudioUnitProcess::Separate
+    };
+    let mut report = format!(
+        "{id} {} (plugin {:?}) did not activate at {rate} Hz with a largest block of {largest}: \
+         {error}",
+        process_name(&plugin),
+        plugin.id(),
+    );
+
+    turn_for(Duration::from_millis(500));
+    match activate_once(plugin, rate, largest) {
+        Ok(_) => return report + "; after a turn of the run loop and a pause it did",
+        Err(failed) => {
+            let (back, error) = failed.into_parts();
+            plugin = back;
+            report += &format!("; after a turn of the run loop and a pause: {error}");
+        }
+    }
+
+    // Printed now, as what follows may fail too.
+    println!("{report}");
+
+    // Another unit made now, while the refused one is still there.
+    for (rate, largest) in [(rate, largest), (48_000.0, 512)] {
+        let other = activate_once(load_in(id, process), rate, largest);
+        let answer = match other {
+            Ok(_) => "activates".to_owned(),
+            Err(failed) => format!("does not: {}", failed.into_parts().1),
+        };
+        report += &format!("; another one made now at {rate} Hz with {largest} {answer}");
+    }
+
+    for larger in BLOCK_SIZES.into_iter().filter(|&size| size > largest) {
+        match activate_once(plugin, rate, larger) {
+            Ok(_) => return report + &format!("; the same unit then activates with {larger}"),
+            Err(failed) => plugin = failed.into_parts().0,
+        }
+    }
+    report + "; the same unit activates with no larger largest block either"
+}
+
+fn activate_at(plugin: Plugin<Inactive>, rate: f64, largest: usize) -> (Plugin<Active>, Processor) {
+    try_activate(plugin, rate, largest).unwrap_or_else(|report| panic!("{report}"))
 }
 
 fn find_parameter(plugin: &Plugin<Inactive>, key_path: &str) -> Parameter {
@@ -211,6 +301,7 @@ fn noise(channel: u64, frame: u64) -> f32 {
 /// One unit's processor, what it renders and what came out.
 struct Recording {
     processor: Processor,
+    process_name: &'static str,
     input_buses: usize,
     output_buses: usize,
     position: u64,
@@ -221,6 +312,7 @@ impl Recording {
     fn new(plugin: &Plugin<Active>, processor: Processor) -> Self {
         Self {
             processor,
+            process_name: process_name(plugin),
             input_buses: plugin.input_buses().len(),
             output_buses: plugin.output_buses().len(),
             position: 0,
@@ -241,6 +333,7 @@ impl Recording {
             .map(|out| PlanesMut::new(out, ChannelCount::STEREO).unwrap().into())
             .collect();
         let block = Samples::new(frames);
+        let process_name = self.process_name;
         self.processor
             .process(
                 Process::new(block, Frame::new(start))
@@ -248,7 +341,9 @@ impl Recording {
                     .audio_outputs(&mut outputs)
                     .in_events(Events::new(events, block).unwrap()),
             )
-            .unwrap_or_else(|error| panic!("the block at frame {start} failed: {error}"));
+            .unwrap_or_else(|error| {
+                panic!("the block at frame {start} of the unit {process_name} failed: {error}")
+            });
         drop(outputs);
         let (left, right) = audio[0].split_at(frames);
         self.sound[0].extend_from_slice(left);
@@ -327,18 +422,25 @@ impl Differences {
     }
 }
 
-/// Activates both, and gives a recording of each.
-fn activate_both(
-    plugins: [Plugin<Inactive>; 2],
+type ActiveBoth = ([Plugin<Active>; 2], [Recording; 2]);
+
+/// Activates both, this process's first, and gives a recording of each.
+fn try_activate_both(
+    [here, separate]: [Plugin<Inactive>; 2],
     rate: f64,
     largest: usize,
-) -> ([Plugin<Active>; 2], [Recording; 2]) {
-    let [here, separate] = plugins.map(|plugin| {
-        let (plugin, processor) = activate_at(plugin, rate, largest);
+) -> Result<ActiveBoth, String> {
+    let record = |plugin| {
+        let (plugin, processor) = try_activate(plugin, rate, largest)?;
         let recording = Recording::new(&plugin, processor);
-        (plugin, recording)
-    });
-    ([here.0, separate.0], [here.1, separate.1])
+        Ok::<_, String>((plugin, recording))
+    };
+    let (here, separate) = (record(here)?, record(separate)?);
+    Ok(([here.0, separate.0], [here.1, separate.1]))
+}
+
+fn activate_both(plugins: [Plugin<Inactive>; 2], rate: f64, largest: usize) -> ActiveBoth {
+    try_activate_both(plugins, rate, largest).unwrap_or_else(|report| panic!("{report}"))
 }
 
 fn sound_of_both(recordings: &[Recording; 2]) -> [&StereoSound; 2] {
@@ -395,6 +497,150 @@ fn parameters_are_the_same_in_both_processes() {
     differences.assert_none();
 }
 
+/// Loads, activates, renders and drops one separate unit after another.
+fn load_one_after_another(in_a_pool: bool) {
+    const UNITS: usize = 40;
+    for number in 1..=UNITS {
+        let round = || {
+            let plugin = load_in(lowpass(), AudioUnitProcess::Separate);
+            let (plugin, processor) =
+                try_activate(plugin, 48_000.0, 512).unwrap_or_else(|report| {
+                    panic!("separate unit number {number} of {UNITS} in turn: {report}")
+                });
+            let mut recording = Recording::new(&plugin, processor);
+            on_audio_thread(|| (0..2).for_each(|_| recording.render(512, &[])));
+            assert!(
+                recording.sound[0].iter().any(|&sample| sample != 0.0),
+                "separate unit number {number} is silent"
+            );
+        };
+        if in_a_pool {
+            autoreleasepool(|_| round());
+        } else {
+            round();
+        }
+    }
+}
+
+fn separate_units_load_one_after_another() {
+    load_one_after_another(false);
+}
+
+/// As an app's run loop does for each event: told apart from the test above, this shows whether a
+/// unit is only freed with the pool.
+fn separate_units_load_one_after_another_each_in_an_autorelease_pool() {
+    load_one_after_another(true);
+}
+
+fn many_separate_units_render_at_once() {
+    const UNITS: usize = 24;
+    let reference = load_in(lowpass(), AudioUnitProcess::SystemDefault);
+    let (reference, processor) = activate_at(reference, 48_000.0, 512);
+    let mut reference = Recording::new(&reference, processor);
+    on_audio_thread(|| (0..4).for_each(|_| reference.render(512, &[])));
+
+    // The plugins stay on this thread; their recordings go to the audio thread.
+    let (mut plugins, mut held) = (Vec::new(), Vec::new());
+    for number in 1..=UNITS {
+        let plugin = load_in(lowpass(), AudioUnitProcess::Separate);
+        let (plugin, processor) = try_activate(plugin, 48_000.0, 512).unwrap_or_else(|report| {
+            panic!("separate unit number {number} of {UNITS} held at once: {report}")
+        });
+        held.push(Recording::new(&plugin, processor));
+        plugins.push(plugin);
+    }
+    on_audio_thread(|| {
+        for _ in 0..4 {
+            for recording in &mut held {
+                recording.render(512, &[]);
+            }
+        }
+    });
+    let mut differences = Differences::default();
+    for (number, recording) in held.iter().enumerate() {
+        differences.compare(
+            &format!("separate unit number {} of {UNITS} held", number + 1),
+            [&reference.sound, &recording.sound],
+        );
+    }
+    differences.assert_none();
+}
+
+/// The first separate unit of its process, activated before the one in this process.
+fn render_in_the_first_separate_unit(rate: f64, frames: usize) {
+    let mut differences = Differences::default();
+    let recordings = [AudioUnitProcess::Separate, AudioUnitProcess::SystemDefault].map(|process| {
+        match try_activate(load_in(lowpass(), process), rate, frames) {
+            Ok((plugin, processor)) => {
+                let recording = Recording::new(&plugin, processor);
+                Some((plugin, recording))
+            }
+            Err(report) => {
+                differences.0.push(report);
+                None
+            }
+        }
+    });
+    if let [Some((_separate, separate)), Some((_here, here))] = recordings {
+        let mut recordings = [here, separate];
+        render_both(&mut recordings, frames, 8192 / frames);
+        differences.compare(
+            &format!("{rate} Hz, blocks of {frames}"),
+            sound_of_both(&recordings),
+        );
+    }
+    differences.assert_none();
+}
+
+fn blocks_of_16_frames_at_96000_hz_in_the_first_separate_unit() {
+    render_in_the_first_separate_unit(96_000.0, 16);
+}
+
+fn blocks_of_32_frames_at_96000_hz_in_the_first_separate_unit() {
+    render_in_the_first_separate_unit(96_000.0, 32);
+}
+
+fn blocks_of_64_frames_at_96000_hz_in_the_first_separate_unit() {
+    render_in_the_first_separate_unit(96_000.0, 64);
+}
+
+fn blocks_of_128_frames_at_96000_hz_in_the_first_separate_unit() {
+    render_in_the_first_separate_unit(96_000.0, 128);
+}
+
+fn blocks_of_16_frames_at_44100_hz_in_the_first_separate_unit() {
+    render_in_the_first_separate_unit(44_100.0, 16);
+}
+
+/// What a host can do where a unit does not activate with a small largest block.
+fn small_blocks_within_a_larger_largest_block_sound_the_same() {
+    const LARGEST: usize = 512;
+    let mut differences = Differences::default();
+    for rate in SAMPLE_RATES {
+        for id in [delay(), lowpass()] {
+            for frames in [16, 32, 64, 128] {
+                let plugins = load_both(id);
+                if id == delay() {
+                    for plugin in &plugins {
+                        find_parameter(plugin, DELAY_SECONDS).set_value(0.001);
+                    }
+                }
+                match try_activate_both(plugins, rate, LARGEST) {
+                    Ok((_plugins, mut recordings)) => {
+                        render_both(&mut recordings, frames, 4096 / frames);
+                        differences.compare(
+                            &format!("{id} at {rate} Hz, blocks of {frames} within {LARGEST}"),
+                            sound_of_both(&recordings),
+                        );
+                    }
+                    Err(report) => differences.0.push(report),
+                }
+            }
+        }
+    }
+    differences.assert_none();
+}
+
 /// A fresh pair for each rate and block size, so that each starts with its first block.
 fn sounds_the_same_at_every_block_size(id: ComponentId, set_up: impl Fn(&Plugin<Inactive>)) {
     let mut differences = Differences::default();
@@ -404,7 +650,13 @@ fn sounds_the_same_at_every_block_size(id: ComponentId, set_up: impl Fn(&Plugin<
             for plugin in &plugins {
                 set_up(plugin);
             }
-            let (_plugins, mut recordings) = activate_both(plugins, rate, frames);
+            let (_plugins, mut recordings) = match try_activate_both(plugins, rate, frames) {
+                Ok(active) => active,
+                Err(report) => {
+                    differences.0.push(report);
+                    continue;
+                }
+            };
             let blocks = (8192 / frames).max(4);
             render_both(&mut recordings, frames, blocks);
             differences.compare(
@@ -485,7 +737,9 @@ fn a_parameter_set_between_blocks_changes_the_sound_the_same() {
     differences.assert_none();
 }
 
-fn a_parameter_event_takes_effect_at_the_same_frame() {
+/// Apple's low-pass takes a change at the start of its block, so no frame is claimed for it: the
+/// two are compared, and a note shows that a frame reaches a separate unit.
+fn a_parameter_event_changes_the_sound_the_same() {
     const FRAMES: usize = 512;
     const OFFSET: usize = 100;
     let mut differences = Differences::default();
@@ -516,12 +770,10 @@ fn a_parameter_event_takes_effect_at_the_same_frame() {
                 .iter()
                 .zip(&unchanged.sound[0])
                 .position(|(a, b)| (a - b).abs() > LARGEST_DIFFERENCE);
-            // Not before its frame; how soon after it the filter shows it is the unit's affair.
-            let asked = 2 * FRAMES + OFFSET;
-            differences.check_that(
-                first.is_some_and(|frame| (asked..asked + 32).contains(&frame)),
-                || format!("at {rate} Hz the change of frame {asked} is first heard at {first:?}"),
-            );
+            differences.check_that(first.is_some(), || {
+                format!("at {rate} Hz the event changes nothing")
+            });
+            println!("at {rate} Hz the event is first heard at frame {first:?}");
         }
         differences.compare(
             &format!("at {rate} Hz, an event in a block"),
@@ -545,7 +797,7 @@ fn note_event(is_on: bool) -> Event {
     })
 }
 
-fn a_note_sounds_the_same() {
+fn a_note_starts_at_its_frame_and_sounds_the_same() {
     const FRAMES: usize = 512;
     let mut differences = Differences::default();
     for rate in SAMPLE_RATES {
@@ -565,8 +817,11 @@ fn a_note_sounds_the_same() {
         });
         for recording in &recordings {
             let first = recording.sound[0].iter().position(|&sample| sample != 0.0);
-            differences.check_that(first.is_some_and(|frame| frame >= FRAMES + 100), || {
-                format!("at {rate} Hz the note, at frame 612, is first heard at {first:?}")
+            // A sine wave may start at zero, and rises from there.
+            let asked = FRAMES + 100;
+            let on_time = first.is_some_and(|frame| (asked..asked + 32).contains(&frame));
+            differences.check_that(on_time, || {
+                format!("at {rate} Hz the note, at frame {asked}, is first heard at {first:?}")
             });
         }
         differences.compare(&format!("a note at {rate} Hz"), sound_of_both(&recordings));
